@@ -47,3 +47,18 @@ fn a_send_queues_a_message_to_the_codex_session_that_asked() {
     assert_eq!(lines.lines().count(), 1, "{lines}");
     assert!(lines.starts_with("queue --thread 0199-abc --message The person pressed Send on t:plan"), "{lines}");
 }
+
+/// The session id becomes an argument of `codex queue`. One that would read as
+/// a flag, or is not an id at all, is refused.
+#[test]
+fn a_wake_refuses_an_id_that_is_not_a_session_id() {
+    let daemon = Daemon::start();
+    let status = |id: &str| match ureq::post(&format!("{}/api/wake", daemon.url)).send_json(json!({"project": "t", "codex_thread": id})) {
+        Ok(response) | Err(ureq::Error::Status(_, response)) => response.status(),
+        Err(e) => panic!("{e}"),
+    };
+    for id in ["-x", "a b", ""] {
+        assert_eq!(status(id), 400, "{id:?} was accepted");
+    }
+    assert_eq!(status("0199-abc"), 200);
+}
