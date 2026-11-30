@@ -2,17 +2,9 @@
 #![cfg(unix)]
 
 mod common;
+use common::Daemon;
 
 use serde_json::{json, Value};
-use std::process::{Child, Command, Stdio};
-
-struct Daemon(Child, String);
-impl Drop for Daemon {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
 
 /// A sidebar on desktop becomes a menu button on a phone, and two tiny buttons
 /// are fine with a mouse but too small to tap.
@@ -25,24 +17,15 @@ const VIEW: &str = r##"<style>
     <div class="row"><aside class="side" id="side"><a href="#a">Overview</a></aside>
     <main><p id="count">3 items</p><div style="display: flex"><button class="tiny" id="a">a</button><button class="tiny" id="b">b</button></div></main></div>"##;
 
-fn daemon(home: &std::path::Path) -> Daemon {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_jelly"))
-        .args(["serve", "--port", "0", "--home"])
-        .arg(home)
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let url = common::served_url(&mut child);
-    ureq::post(&format!("{url}/api/jellies"))
-        .send_json(json!({"name": "t:l", "view": VIEW, "verbs": "const verbs = {};", "state": {}, "by": "test"}))
-        .unwrap();
-    Daemon(child, url)
+fn daemon() -> Daemon {
+    let d = Daemon::start();
+    d.post("/api/jellies", json!({"name": "t:l", "view": VIEW, "verbs": "const verbs = {};", "state": {}, "by": "test"}));
+    d
 }
 
 fn look(d: &Daemon, json: bool) -> String {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_jelly"));
-    cmd.args(["--url", &d.1, "look", "t:l"]);
+    let mut cmd = d.jelly();
+    cmd.args(["look", "t:l"]);
     if json { cmd.arg("--json"); }
     let out = cmd.output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -58,8 +41,7 @@ fn png_width(path: &str) -> u32 {
 
 #[test]
 fn look_shows_desktop_and_only_what_differs_on_a_phone() {
-    let home = tempfile::tempdir().unwrap();
-    let d = daemon(home.path());
+    let d = daemon();
     let out = look(&d, false);
     let (top, phone) = out.split_once("\nat phone width 390×844, compared with desktop:\n").unwrap_or_else(|| panic!("no phone part:\n{out}"));
     // The desktop outline, as `look --text` prints it.
@@ -76,8 +58,7 @@ fn look_shows_desktop_and_only_what_differs_on_a_phone() {
 
 #[test]
 fn look_json_has_the_phone_difference() {
-    let home = tempfile::tempdir().unwrap();
-    let d = daemon(home.path());
+    let d = daemon();
     let v: Value = serde_json::from_str(&look(&d, true)).unwrap();
     assert_eq!(v["jelly"], "t:l");
     assert!(v["outline"].as_str().unwrap().contains("link \"Overview\""), "{v}");

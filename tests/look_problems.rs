@@ -1,28 +1,20 @@
 #![cfg(unix)]
 
 mod common;
+use common::Daemon;
 
 use serde_json::json;
-use std::process::{Command, Stdio};
 
 /// `jelly look --text --problems` on a jelly with this view, at this width.
 fn problems(view: &str, width: Option<u32>) -> String {
-    let home = tempfile::tempdir().unwrap();
-    let mut daemon = Command::new(env!("CARGO_BIN_EXE_jelly"))
-        .args(["serve", "--port", "0", "--home"])
-        .arg(home.path())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let url = common::served_url(&mut daemon);
+    let daemon = Daemon::start();
+    let url = daemon.url.clone();
     ureq::post(&format!("{url}/api/jellies"))
         .send_json(json!({"name": "t:p", "view": view, "verbs": "const verbs = {};", "state": {}, "by": "test"}))
         .unwrap();
     let mut args = vec!["--url".to_string(), url, "look".into(), "t:p".into(), "--text".into(), "--problems".into()];
     if let Some(w) = width { args.extend(["--width".into(), w.to_string()]); }
-    let out = Command::new(env!("CARGO_BIN_EXE_jelly")).args(&args).output().unwrap();
-    let _ = daemon.kill();
+    let out = common::jelly().args(&args).output().unwrap();
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 

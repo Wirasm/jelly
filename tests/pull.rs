@@ -2,53 +2,21 @@
 #[allow(dead_code)]
 mod disk;
 mod common;
+use common::Daemon;
 
-use common::served_url;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader};
 use std::net::TcpListener;
 use std::path::Path;
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-const BIN: &str = env!("CARGO_BIN_EXE_jelly");
-
-struct Daemon {
-    child: Child,
-    url: String,
-}
-
-impl Daemon {
-    fn start(home: &Path) -> Self {
-        // Port 0, not a freed probe port: a parallel test's fixture could take that port first.
-        let mut child = Command::new(BIN).args(["serve", "--port", "0", "--home"])
-            .arg(home).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
-        let url = served_url(&mut child);
-        Self { child, url }
-    }
-
-    fn post(&self, path: &str, body: Value) -> Value {
-        ureq::post(&format!("{}{path}", self.url)).send_json(body).unwrap().into_json().unwrap()
-    }
-
-    fn command(&self, client: &Path) -> Command {
-        let mut cmd = Command::new(BIN);
-        configure(&mut cmd, &self.url, client);
-        cmd
-    }
-}
-
-impl Drop for Daemon {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-fn configure(cmd: &mut Command, url: &str, client: &Path) {
-    cmd.env_remove("JELLY_AS").env_remove("JELLY_SESSION_ID").env_remove("CLAUDE_CODE_SESSION_ID")
-        .arg("--url").arg(url).env("JELLY_PROJECT", "p").env("JELLY_HOME", client)
+/// `jelly --url URL` in project `p`, with `client` as its home.
+fn command(url: &str, client: &Path) -> Command {
+    let mut cmd = common::jelly();
+    cmd.arg("--url").arg(url).env("JELLY_PROJECT", "p").env("JELLY_HOME", client)
         .env("HOME", client).stdin(Stdio::null());
+    cmd
 }
 
 fn stdout(output: Output) -> String {
@@ -62,7 +30,7 @@ const VERBS: &str = "const verbs = {};";
 #[test]
 fn pull_gets_assets_from_selected_daemon_with_separate_client_homes() {
     let temp = tempfile::tempdir().unwrap();
-    let daemon = Daemon::start(&temp.path().join("daemon"));
+    let daemon = Daemon::start_in(&temp.path().join("daemon"));
     let client = temp.path().join("client");
     let local_assets = client.join("assets").join(disk::name("p:sample"));
     std::fs::create_dir_all(&local_assets).unwrap();
@@ -78,12 +46,12 @@ fn pull_gets_assets_from_selected_daemon_with_separate_client_homes() {
     for (file, bytes) in assets {
         let path = temp.path().join(file);
         std::fs::write(&path, bytes).unwrap();
-        stdout(daemon.command(&client).args(["asset", "sample"]).arg(path).output().unwrap());
+        stdout(command(&daemon.url, &client).args(["asset", "sample"]).arg(path).output().unwrap());
     }
     let (reader, writer) = std::io::pipe().unwrap();
     drop(reader);
     let closed_dest = temp.path().join("closed-pull");
-    let out = daemon.command(&client).args(["pull", "p:sample"]).arg(&closed_dest)
+    let out = command(&daemon.url, &client).args(["pull", "p:sample"]).arg(&closed_dest)
         .stdout(Stdio::from(writer)).output().unwrap();
     assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
     assert_core(&closed_dest);
@@ -93,7 +61,7 @@ fn pull_gets_assets_from_selected_daemon_with_separate_client_homes() {
     let empty_client = temp.path().join("empty-client");
     for (home, name, folder) in [(&client, "sample", "pulled"), (&empty_client, "p:sample", "pulled-again")] {
         let dest = temp.path().join(folder);
-        let output = stdout(daemon.command(home).args(["pull", name]).arg(&dest).output().unwrap());
+        let output = stdout(command(&daemon.url, home).args(["pull", name]).arg(&dest).output().unwrap());
         assert!(output.contains("assets/ (6)"), "{output}");
         assert_core(&dest);
         for (file, bytes) in assets {
@@ -114,10 +82,10 @@ fn assert_core(dest: &Path) {
 #[test]
 fn pull_without_assets_writes_core_and_reports_zero() {
     let temp = tempfile::tempdir().unwrap();
-    let daemon = Daemon::start(&temp.path().join("daemon"));
+    let daemon = Daemon::start_in(&temp.path().join("daemon"));
     daemon.post("/api/jellies", json!({"name": "sample", "project": "p", "view": VIEW, "verbs": VERBS, "state": {"count": 7}, "by": "agent"}));
     let dest = temp.path().join("pulled");
-    let output = stdout(daemon.command(&temp.path().join("client")).args(["pull", "p:sample"]).arg(&dest).output().unwrap());
+    let output = stdout(command(&daemon.url, &temp.path().join("client")).args(["pull", "p:sample"]).arg(&dest).output().unwrap());
     assert!(output.contains("assets/ (0)"), "{output}");
     assert_core(&dest);
     assert_eq!(std::fs::read_dir(dest.join("assets")).unwrap().count(), 0);
@@ -178,9 +146,7 @@ fn pull_reports_inventory_and_download_failures() {
             }
         });
         let temp = tempfile::tempdir().unwrap();
-        let mut cmd = Command::new(BIN);
-        configure(&mut cmd, &url, &temp.path().join("client"));
-        let output = cmd.args(["pull", "p:sample"]).arg(temp.path().join("pulled")).output().unwrap();
+        let output = command(&url, &temp.path().join("client")).args(["pull", "p:sample"]).arg(temp.path().join("pulled")).output().unwrap();
         server.join().unwrap();
         assert!(!output.status.success());
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -194,7 +160,7 @@ fn pull_reports_inventory_and_download_failures() {
 fn pull_reports_daemon_inventory_enumeration_failure() {
     let temp = tempfile::tempdir().unwrap();
     let home = temp.path().join("daemon");
-    let daemon = Daemon::start(&home);
+    let daemon = Daemon::start_in(&home);
     daemon.post("/api/jellies", json!({"name": "sample", "project": "p", "view": VIEW, "verbs": VERBS, "by": "agent"}));
     ureq::post(&format!("{}/api/jellies/p:sample/assets/note.txt?by=agent", daemon.url))
         .send_bytes(b"daemon note").unwrap();
@@ -202,7 +168,7 @@ fn pull_reports_daemon_inventory_enumeration_failure() {
     std::fs::rename(&assets, home.join("saved-assets")).unwrap();
     std::fs::write(&assets, b"not a directory").unwrap();
     let inventory = ureq::get(&format!("{}/api/jellies/p:sample/assets", daemon.url)).call();
-    let output = daemon.command(&temp.path().join("client")).args(["pull", "p:sample"])
+    let output = command(&daemon.url, &temp.path().join("client")).args(["pull", "p:sample"])
         .arg(temp.path().join("pulled")).output();
 
     let error = inventory.unwrap_err();

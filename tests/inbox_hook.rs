@@ -1,10 +1,9 @@
 mod common;
 
 use std::net::TcpListener;
-use std::process::Command;
 
 fn hook(port: u16, home: &std::path::Path) -> (bool, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_jelly"))
+    let out = common::jelly()
         .args(["--as", "hook", "--url", &format!("http://127.0.0.1:{port}"), "--project", "p", "hear", "--hook"])
         .env("JELLY_HOME", home)
         .output()

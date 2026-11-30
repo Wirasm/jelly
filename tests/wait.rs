@@ -1,43 +1,31 @@
 mod common;
+use common::Daemon;
 
 use serde_json::{json, Value};
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-struct Daemon {
-    child: Child,
-    home: tempfile::TempDir,
+/// A daemon with one jelly, `test:plan`, and an agent in project `test`.
+struct Plan {
+    daemon: Daemon,
     url: String,
 }
 
-impl Drop for Daemon {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-impl Daemon {
+impl Plan {
     fn start() -> Self {
-        let home = tempfile::tempdir().unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_jelly"))
-            .args(["serve", "--port", "0", "--home"])
-            .arg(home.path()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
-        let url = common::served_url(&mut child);
-        let daemon = Self { child, home, url };
-        daemon.post("/api/jellies", json!({"name": "plan", "project": "test", "view": "<p>Choose</p>", "verbs": "const verbs = { tick(s) { s.n = (s.n || 0) + 1; } };", "state": {}, "by": "agent"}));
-        daemon
+        let daemon = Daemon::start();
+        let plan = Self { url: daemon.url.clone(), daemon };
+        plan.post("/api/jellies", json!({"name": "plan", "project": "test", "view": "<p>Choose</p>", "verbs": "const verbs = { tick(s) { s.n = (s.n || 0) + 1; } };", "state": {}, "by": "agent"}));
+        plan
     }
 
     fn post(&self, path: &str, value: Value) -> Value {
-        ureq::post(&format!("{}{path}", self.url)).timeout(Duration::from_secs(3)).send_json(value).unwrap().into_json().unwrap()
+        self.daemon.post(path, value)
     }
 
-    fn command(&self, args: &[&str]) -> Command { self.command_in_project("test", args) }
-
-    fn command_in_project(&self, project: &str, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_jelly"));
-        command.env_remove("JELLY_AS").args(["--url", &self.url, "--project", project, "--as", "agent"]).args(args);
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = self.daemon.jelly();
+        command.args(["--project", "test", "--as", "agent"]).args(args);
         command
     }
 
@@ -50,7 +38,7 @@ impl Daemon {
     }
 
     fn log(&self) -> Vec<Value> {
-        std::fs::read_to_string(self.home.path().join("events.jsonl")).unwrap().lines()
+        std::fs::read_to_string(self.daemon.home().join("events.jsonl")).unwrap().lines()
             .map(|line| serde_json::from_str(line).unwrap()).collect()
     }
 
@@ -63,7 +51,7 @@ fn token(output: &str) -> &str { output.split("since ").last().unwrap().trim() }
 
 #[test]
 fn answers_completed_before_wait_are_replayed_in_all_attention_forms() {
-    let daemon = Daemon::start();
+    let daemon = Plan::start();
     let cases = [
         (vec!["ask", "plan", "Which?", "--option", "a=Quiet", "--option", "b=Bold", "--recommend", "a", "--why", "Calmer"], json!({"option": "a", "text": "larger please", "by": "person"})),
         (vec!["ask", "plan", "Anything missing?"], json!({"text": "more space", "by": "person"})),
@@ -93,12 +81,12 @@ fn answers_completed_before_wait_are_replayed_in_all_attention_forms() {
 
 #[test]
 fn mutation_tokens_and_spec_rounds_refer_to_their_own_events() {
-    let daemon = Daemon::start();
+    let daemon = Plan::start();
     for args in [vec!["do", "plan", "tick"], vec!["shape", "plan", "--about", "updated"]] {
         let output = daemon.ok(&args);
         assert_eq!(token(&output), format!("seq:{}", daemon.log().last().unwrap()["seq"]));
     }
-    let spec = daemon.home.path().join("spec.json");
+    let spec = daemon.daemon.home().join("spec.json");
     std::fs::write(&spec, json!({"title": "Choice", "questions": [{"id": "one", "question": "Which?", "options": [{"id": "a", "label": "Quiet"}]}]}).to_string()).unwrap();
     for round in 1..=2 {
         let output: Value = serde_json::from_str(&daemon.ok(&["ask", "sharing", "--spec", spec.to_str().unwrap(), "--json"])).unwrap();
@@ -139,7 +127,7 @@ fn mutation_tokens_and_spec_rounds_refer_to_their_own_events() {
 
 #[test]
 fn a_wait_without_since_starts_now_and_since_timeout_keeps_its_diagnostic() {
-    let daemon = Daemon::start();
+    let daemon = Plan::start();
     let asked = daemon.ok(&["ask", "plan", "Which?"]);
     daemon.post("/api/jellies/test:plan/asks/a1/answer", json!({"text": "yes", "by": "person"}));
     let timeout = daemon.cli(&["hear", "--wait", "--every", "--json", "plan", "--timeout", "1"]);
@@ -188,7 +176,7 @@ fn a_wait_without_since_starts_now_and_since_timeout_keeps_its_diagnostic() {
 #[test]
 fn historical_short_names_keep_the_current_project_after_removal() {
     for other_exists in [false, true] {
-        let daemon = Daemon::start();
+        let daemon = Plan::start();
         let asked = daemon.ok(&["ask", "plan", "Which?"]);
         let answer = daemon.post("/api/jellies/test:plan/asks/a1/answer", json!({"text": "yes", "by": "person"}));
         ureq::delete(&format!("{}/api/jellies/test:plan?by=agent", daemon.url)).call().unwrap();
@@ -201,7 +189,7 @@ fn historical_short_names_keep_the_current_project_after_removal() {
 
 #[test]
 fn reading_through_an_intervening_change_reaches_the_answer() {
-    let daemon = Daemon::start();
+    let daemon = Plan::start();
     let asked = daemon.ok(&["ask", "plan", "Which?"]);
     let change = daemon.post("/api/jellies/test:plan/do", json!({"verb": "tick", "by": "person"}));
     let answer = daemon.post("/api/jellies/test:plan/asks/a1/answer", json!({"text": "yes", "by": "person"}));
@@ -217,7 +205,7 @@ fn reading_through_an_intervening_change_reaches_the_answer() {
 #[test]
 fn an_unrelated_cursor_cannot_override_the_current_project() {
     for remove_local in [false, true] {
-        let daemon = Daemon::start();
+        let daemon = Plan::start();
         daemon.post("/api/jellies", json!({"name": "remote", "project": "test", "view": "", "verbs": "const verbs = {};", "state": {}, "by": "agent"}));
         daemon.ok(&["ask", "test:remote", "Which?"]);
         let cursor = daemon.post("/api/jellies", json!({"name": "remote", "project": "other", "view": "", "verbs": "const verbs = {};", "state": {}, "by": "agent"}));
@@ -234,7 +222,7 @@ fn an_unrelated_cursor_cannot_override_the_current_project() {
 
 #[test]
 fn historical_names_from_the_beginning_use_the_current_identity() {
-    let daemon = Daemon::start();
+    let daemon = Plan::start();
     let asked = daemon.ok(&["ask", "plan", "Which?"]);
     let answer = daemon.post("/api/jellies/test:plan/asks/a1/answer", json!({"text": "yes", "by": "person"}));
     assert_eq!(daemon.wait(token(&asked))["seq"], answer["seq"]);

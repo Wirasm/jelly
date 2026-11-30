@@ -1,10 +1,10 @@
 #![cfg(unix)]
 
 mod common;
+use common::Daemon;
 
 use serde_json::{json, Value};
 use std::io::{Read, Write};
-use std::process::{Command, Stdio};
 
 /// Sends one raw request and returns the status line and the whole response.
 fn raw(addr: &str, request: &str) -> (String, String) {
@@ -32,10 +32,8 @@ fn raw(addr: &str, request: &str) -> (String, String) {
 #[test]
 fn only_this_machine_can_use_the_daemon() {
     let home = tempfile::tempdir().unwrap();
-    let mut daemon = Command::new(env!("CARGO_BIN_EXE_jelly"))
-        .args(["serve", "--port", "0", "--home"]).arg(home.path())
-        .stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
-    let url = common::served_url(&mut daemon);
+    let daemon = Daemon::start_in(home.path());
+    let url = daemon.url.clone();
     let addr = url.trim_start_matches("http://").to_string();
     ureq::post(&format!("{url}/api/jellies"))
         .send_json(json!({"name": "t:c", "view": "<p>c</p>", "verbs": "const verbs = { inc(s) { s.n++; } };", "state": {"n": 0}, "by": "test"}))
@@ -84,5 +82,4 @@ fn only_this_machine_can_use_the_daemon() {
     // Pages may only be framed by the daemon's own pages.
     let view = ureq::get(&format!("{url}/j/t:c/")).call().unwrap();
     assert_eq!(view.header("content-security-policy"), Some("frame-ancestors 'self'"));
-    let _ = daemon.kill();
 }

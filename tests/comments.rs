@@ -1,39 +1,12 @@
 #![cfg(unix)]
 
 mod common;
+use common::Daemon;
 
 use serde_json::{json, Value};
-use std::process::{Child, Command};
-
-/// A daemon on a port it picked itself and a throwaway home, killed on drop.
-struct Daemon {
-    url: String,
-    child: Child,
-    _home: tempfile::TempDir,
-}
-
-impl Drop for Daemon {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-fn daemon() -> Daemon {
-    let home = tempfile::tempdir().unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_jelly"))
-        .args(["serve", "--port", "0", "--home"])
-        .arg(home.path().join("jelly"))
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    let url = common::served_url(&mut child);
-    Daemon { url, child, _home: home }
-}
 
 fn post(d: &Daemon, path: &str, body: Value) {
-    ureq::post(&format!("{}/api/jellies{path}", d.url)).send_json(body).unwrap();
+    d.post(&format!("/api/jellies{path}"), body);
 }
 
 fn new_jelly(d: &Daemon, name: &str) {
@@ -42,8 +15,8 @@ fn new_jelly(d: &Daemon, name: &str) {
 
 /// Runs `jelly waiting --json` in project `t` and returns `(jelly, id)` pairs.
 fn comments(d: &Daemon, extra: &[&str]) -> Vec<(String, String)> {
-    let out = Command::new(env!("CARGO_BIN_EXE_jelly"))
-        .args(["--url", &d.url, "--project", "t", "waiting", "--json"])
+    let out = d.jelly()
+        .args(["--project", "t", "waiting", "--json"])
         .args(extra)
         .output()
         .unwrap();
@@ -60,7 +33,7 @@ fn pairs(p: &[(&str, &str)]) -> Vec<(String, String)> {
 /// either side shows up here as missing comments.
 #[test]
 fn comments_lists_saved_comments_by_jelly_and_project() {
-    let d = daemon();
+    let d = Daemon::start();
     for name in ["t:a", "t:b", "u:c"] {
         new_jelly(&d, name);
     }
@@ -82,7 +55,7 @@ fn comments_lists_saved_comments_by_jelly_and_project() {
 /// `--mine` keeps the jellies made, or last shaped, under this agent's `--as` name.
 #[test]
 fn comments_mine_lists_only_this_agents_jellies() {
-    let d = daemon();
+    let d = Daemon::start();
     for (name, agent) in [("t:a", "ana"), ("t:b", "bo")] {
         post(&d, "", json!({"name": name, "view": "<p>x</p>", "verbs": "const verbs = {};", "state": {}, "by": agent}));
         post(&d, &format!("/{name}/comment"), json!({"text": "bigger", "by": "person"}));
@@ -91,9 +64,8 @@ fn comments_mine_lists_only_this_agents_jellies() {
     assert_eq!(comments(&d, &["--as", "bo", "--mine"]), pairs(&[("t:b", "c1")]));
     assert_eq!(comments(&d, &["--as", "ana"]).len(), 2);
 
-    let out = Command::new(env!("CARGO_BIN_EXE_jelly"))
-        .args(["--url", &d.url, "--project", "t", "waiting", "--mine"])
-        .env_remove("JELLY_AS")
+    let out = d.jelly()
+        .args(["--project", "t", "waiting", "--mine"])
         .output()
         .unwrap();
     assert!(!out.status.success());
@@ -105,10 +77,10 @@ fn comments_mine_lists_only_this_agents_jellies() {
 /// gets its thread from the list rather than pinning it in the view.
 #[test]
 fn a_whole_jelly_comment_reaches_the_agent_and_its_reply_reaches_the_page() {
-    let d = daemon();
+    let d = Daemon::start();
     let client = tempfile::tempdir().unwrap();
     let jelly = |args: &[&str]| {
-        let out = Command::new(env!("CARGO_BIN_EXE_jelly"))
+        let out = common::jelly()
             .args(["--url", &d.url, "--project", "t", "--as", "claude"])
             .args(args)
             .env("JELLY_HOME", client.path())

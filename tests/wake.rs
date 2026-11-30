@@ -1,10 +1,10 @@
 #![cfg(unix)]
 
 mod common;
+use common::Daemon;
 
 use serde_json::json;
 use std::os::unix::fs::PermissionsExt;
-use std::process::{Command, Stdio};
 
 /// `jelly hear --wake` returns at once, and the person's Send makes the daemon
 /// queue one message to the Codex session that asked. A stub stands in for codex.
@@ -15,16 +15,13 @@ fn a_send_queues_a_message_to_the_codex_session_that_asked() {
     let codex = home.path().join("codex-stub");
     std::fs::write(&codex, format!("#!/bin/sh\necho \"$@\" >> {}\n", said.display())).unwrap();
     std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let mut daemon = Command::new(env!("CARGO_BIN_EXE_jelly"))
-        .args(["serve", "--port", "0", "--home"]).arg(home.path())
-        .env("JELLY_CODEX", &codex)
-        .stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
-    let url = common::served_url(&mut daemon);
+    let daemon = Daemon::spawn(common::serve(home.path()).env("JELLY_CODEX", &codex));
+    let url = daemon.url.clone();
     ureq::post(&format!("{url}/api/jellies"))
         .send_json(json!({"name": "t:plan", "view": "<p>plan</p>", "verbs": "const verbs = {};", "state": {}, "by": "test"})).unwrap();
     let jelly = |args: &[&str], thread: Option<&str>| {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_jelly"));
-        cmd.args(["--url", &url, "--project", "t"]).args(args).env_remove("CODEX_THREAD_ID");
+        let mut cmd = common::jelly();
+        cmd.args(["--url", &url, "--project", "t"]).args(args);
         if let Some(t) = thread { cmd.env("CODEX_THREAD_ID", t); }
         cmd.output().unwrap()
     };
@@ -47,7 +44,6 @@ fn a_send_queues_a_message_to_the_codex_session_that_asked() {
     }
     std::thread::sleep(std::time::Duration::from_millis(300));
     lines = std::fs::read_to_string(&said).unwrap_or(lines);
-    let _ = daemon.kill();
     assert_eq!(lines.lines().count(), 1, "{lines}");
     assert!(lines.starts_with("queue --thread 0199-abc --message The person pressed Send on t:plan"), "{lines}");
 }

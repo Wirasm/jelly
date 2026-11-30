@@ -1,23 +1,16 @@
 #![cfg(unix)]
 
 mod common;
+use common::Daemon;
 
 use serde_json::json;
-use std::process::{Command, Stdio};
 
 /// `jelly look` turns the page into an outline. Words around inline elements
 /// must stay with them, while controls, ids and sections inside text still show.
 #[test]
 fn look_keeps_labels_and_controls_inside_text() {
-    let home = tempfile::tempdir().unwrap();
-    let mut daemon = Command::new(env!("CARGO_BIN_EXE_jelly"))
-        .args(["serve", "--port", "0", "--home"])
-        .arg(home.path())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let url = common::served_url(&mut daemon);
+    let daemon = Daemon::start();
+    let url = daemon.url.clone();
     let view = r#"<div class="stats"><span>p50 <b>6.5</b> ms</span></div>
         <p>When ready, <button id="go">Go</button></p>
         <section id="s">Intro <h2>Part</h2><p>Body</p></section>
@@ -27,8 +20,7 @@ fn look_keeps_labels_and_controls_inside_text() {
     ureq::post(&format!("{url}/api/jellies"))
         .send_json(json!({"name": "t:o", "view": view, "verbs": "const verbs = {};", "state": {}, "by": "test"}))
         .unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_jelly")).args(["--url", &url, "look", "t:o", "--text"]).output().unwrap();
-    let _ = daemon.kill();
+    let out = common::jelly().args(["--url", &url, "look", "t:o", "--text"]).output().unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
     for line in [
         r#"- text "p50 6.5 ms""#,

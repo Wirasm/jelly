@@ -1,11 +1,12 @@
 #![cfg(unix)]
 
 mod common;
+use common::Daemon;
 
 use serde_json::{json, Value};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Command, Output};
 use std::time::Duration;
 
 // What the binary reports (build.rs).
@@ -70,18 +71,15 @@ impl NpmInstall {
     }
 
     fn jelly(&self) -> Command {
-        let mut command = Command::new(&self.exe);
+        let mut command = common::plain(&self.exe);
         command.env("HOME", self.at("home")).env("JELLY_HOME", self.at("jellies"))
             .env("JELLY_UPDATE_URL", &self.registry).env("JELLY_NPM", &self.npm);
         command
     }
 
-    fn daemon(&self) -> (Child, String) {
+    fn daemon(&self) -> Daemon {
         let port = common::unassigned_port().to_string();
-        let mut daemon = self.jelly().args(["serve", "--port", &port, "--home"]).arg(self.at("jellies"))
-            .stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
-        let url = common::served_url(&mut daemon);
-        (daemon, url)
+        Daemon::spawn(self.jelly().args(["serve", "--port", &port, "--home"]).arg(self.at("jellies")))
     }
 }
 
@@ -90,14 +88,14 @@ impl NpmInstall {
 #[test]
 fn update_installs_with_npm_writes_the_skill_and_restarts_the_daemon() {
     let install = NpmInstall::new();
-    let (mut daemon, url) = install.daemon();
+    let daemon = install.daemon();
+    let url = daemon.url.clone();
     let before = until(&url, |v| v["latest"] == "99.0.0");
     assert_eq!((before["install"].as_str(), before["newer"].as_bool()), (Some("npm"), Some(true)), "{before}");
 
     let out = install.jelly().args(["--url", &url, "update"]).output().unwrap();
     let said = text(&out);
     let after = version(&url);
-    let _ = daemon.kill();
     assert!(out.status.success(), "{said}");
     assert_eq!(std::fs::read_to_string(install.at("npm-ran")).unwrap(), "install -g jellyware@latest\n");
     assert!(install.at("home/.claude/skills/jelly/SKILL.md").exists(), "{said}");
@@ -111,7 +109,8 @@ fn update_installs_with_npm_writes_the_skill_and_restarts_the_daemon() {
 fn the_daemon_updates_itself_and_says_when_it_could_not() {
     let install = NpmInstall::new();
     script(&install.npm, "#!/bin/sh\necho 'npm error code EACCES' >&2\nexit 243\n");
-    let (mut daemon, url) = install.daemon();
+    let daemon = install.daemon();
+    let url = daemon.url.clone();
     let before = until(&url, |v| v["latest"] == "99.0.0");
     let update = || ureq::post(&format!("{url}/api/update"));
 
@@ -127,7 +126,6 @@ fn the_daemon_updates_itself_and_says_when_it_could_not() {
     install.npm_works();
     update().call().unwrap();
     let after = until(&url, |v| v["started_ms"] != before["started_ms"]);
-    let _ = daemon.kill();
     assert!(after["failed"].is_null(), "{after}");
     assert!(install.at("home/.claude/skills/jelly/SKILL.md").exists());
 }
@@ -138,15 +136,13 @@ fn the_daemon_updates_itself_and_says_when_it_could_not() {
 fn a_source_build_is_told_the_commands_to_run() {
     let home = tempfile::tempdir().unwrap();
     let registry = common::registry("99.0.0");
-    let mut daemon = Command::new(env!("CARGO_BIN_EXE_jelly")).args(["serve", "--port", "0", "--home"]).arg(home.path())
-        .env("JELLY_UPDATE_URL", &registry).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
-    let url = common::served_url(&mut daemon);
+    let daemon = Daemon::spawn(common::serve(home.path()).env("JELLY_UPDATE_URL", &registry));
+    let url = daemon.url.clone();
     let v = until(&url, |v| v["newer"] == true);
     let refused = ureq::post(&format!("{url}/api/update")).call();
-    let jelly = |registry: &str| Command::new(env!("CARGO_BIN_EXE_jelly")).args(["--url", &url, "update"]).env("JELLY_UPDATE_URL", registry).output().unwrap();
+    let jelly = |registry: &str| common::jelly().args(["--url", &url, "update"]).env("JELLY_UPDATE_URL", registry).output().unwrap();
     let out = jelly(&registry);
     let current = jelly(&common::registry(VERSION));
-    let _ = daemon.kill();
 
     assert_eq!(v["install"], "source");
     assert!(v["commands"][1].as_str().unwrap().starts_with("cargo install --path "), "{v}");
@@ -164,7 +160,7 @@ fn doctor_says_what_to_fix_and_how() {
     std::fs::create_dir_all(home.path().join(".claude")).unwrap();
     let (_refused, port) = common::refused_port();
     let jelly = |registry: &str, args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_jelly")).args(["--url", &format!("http://127.0.0.1:{port}")]).args(args)
+        common::jelly().args(["--url", &format!("http://127.0.0.1:{port}")]).args(args)
             .env("HOME", home.path()).env("JELLY_UPDATE_URL", registry).env("JELLY_CHROME", env!("CARGO_BIN_EXE_jelly")).output().unwrap()
     };
     let behind = jelly(&common::registry("99.0.0"), &["doctor"]);
@@ -197,7 +193,7 @@ fn the_hook_says_once_that_the_skill_is_behind() {
     std::fs::write(at(".claude/skills/jelly/SKILL.md"), "old").unwrap();
     let (_refused, port) = common::refused_port();
     let hook = |session: &str| {
-        let out = Command::new(env!("CARGO_BIN_EXE_jelly"))
+        let out = common::jelly()
             .args(["--url", &format!("http://127.0.0.1:{port}"), "--project", "p", "hear", "--hook", "--session-id", session])
             .env("HOME", home.path()).env("JELLY_HOME", at("jellies")).output().unwrap();
         assert!(out.status.success());
@@ -211,7 +207,7 @@ fn the_hook_says_once_that_the_skill_is_behind() {
     assert!(hook("b").contains("Run `jelly setup`"), "another session has not heard it");
 
     // The skill is current, and jelly was updated since session c read it.
-    assert!(Command::new(env!("CARGO_BIN_EXE_jelly")).arg("setup").env("HOME", home.path()).output().unwrap().status.success());
+    assert!(common::jelly().arg("setup").env("HOME", home.path()).output().unwrap().status.success());
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
     std::fs::write(at("jellies/hook-told.json"), json!({"c": {"version": "0.0.1", "at_ms": now}}).to_string()).unwrap();
     assert!(hook("c").contains(&format!("jelly was updated to {VERSION} during this session")));

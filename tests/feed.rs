@@ -1,18 +1,9 @@
 mod common;
+use common::Daemon;
 
 use serde_json::{json, Value};
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
-
-struct Daemon(Child);
-
-impl Drop for Daemon {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
 
 fn fed(home: &Path) -> Vec<String> {
     let Ok(text) = std::fs::read_to_string(home.join("feeds.json")) else { return Vec::new() };
@@ -24,14 +15,12 @@ fn fed(home: &Path) -> Vec<String> {
 #[test]
 fn a_feed_lives_in_the_daemons_home_and_follows_its_jelly() {
     let (daemon_home, cli_home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let mut child = Command::new(env!("CARGO_BIN_EXE_jelly")).args(["serve", "--port", "0", "--home"]).arg(daemon_home.path())
-        .stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
-    let url = common::served_url(&mut child);
-    let _daemon = Daemon(child);
+    let daemon = Daemon::start_in(daemon_home.path());
+    let url = daemon.url.clone();
     ureq::post(&format!("{url}/api/jellies")).send_json(json!({"name": "prs", "project": "p", "view": "",
         "verbs": "const verbs = { refresh(s, a) { s.got = a; } };", "state": {}, "by": "agent"})).unwrap();
     let jelly = |args: &[&str]| {
-        let out = Command::new(env!("CARGO_BIN_EXE_jelly")).env("JELLY_HOME", cli_home.path()).env_remove("JELLY_AS")
+        let out = common::jelly().env("JELLY_HOME", cli_home.path())
             .args(["--url", &url, "--as", "agent"]).args(args).output().unwrap();
         assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
         String::from_utf8(out.stdout).unwrap()
@@ -77,7 +66,7 @@ fn a_feed_lives_in_the_daemons_home_and_follows_its_jelly() {
 
     // A feeds file it cannot read stops a move before the jelly moves.
     std::fs::write(daemon_home.path().join("feeds.json"), "not json").unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_jelly")).args(["--url", &url, "--as", "agent", "move", "p:prs", "q"]).output().unwrap();
+    let out = common::jelly().args(["--url", &url, "--as", "agent", "move", "p:prs", "q"]).output().unwrap();
     assert!(!out.status.success());
     assert!(ureq::get(&format!("{url}/api/jellies/p:prs/state")).call().is_ok(), "the jelly did not move");
 }

@@ -1,30 +1,17 @@
 mod common;
 
-use common::served_url;
+use common::{closed_pipe, served_url};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::process::{Child, Command, Output, Stdio};
-use std::sync::{mpsc, Mutex};
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 const LIMIT: Duration = Duration::from_secs(10);
 
-// On macOS `std::io::pipe` and `Command::spawn` create pipes without atomic close-on-exec.
-// A child spawned by a parallel test in that gap inherits the pipe: a "closed" stdout then
-// has a live reader, and a piped stdout never reaches EOF. Create and spawn under one lock.
-static SPAWN: Mutex<()> = Mutex::new(());
-
-fn closed_pipe() -> Stdio {
-    let _spawning = SPAWN.lock().unwrap_or_else(|e| e.into_inner());
-    let (reader, writer) = std::io::pipe().unwrap();
-    drop(reader);
-    writer.into()
-}
-
 fn spawn(cmd: &mut Command) -> Process {
-    let _spawning = SPAWN.lock().unwrap_or_else(|e| e.into_inner());
-    Process(cmd.spawn().unwrap())
+    Process(common::spawn(cmd))
 }
 
 struct Process(Child);

@@ -1,10 +1,10 @@
 #![cfg(unix)]
 
 mod common;
+use common::Daemon;
 
 use serde_json::json;
 use std::io::{Read, Write};
-use std::process::{Command, Stdio};
 
 /// A view that keeps a connection open (here an EventSource to an outside
 /// server) never lets the network go quiet. `look` and `try` still show it,
@@ -22,15 +22,8 @@ fn look_and_try_show_a_page_with_an_open_connection() {
             open.push(conn);
         }
     });
-    let home = tempfile::tempdir().unwrap();
-    let mut daemon = Command::new(env!("CARGO_BIN_EXE_jelly"))
-        .args(["serve", "--port", "0", "--home"])
-        .arg(home.path())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let url = common::served_url(&mut daemon);
+    let daemon = Daemon::start();
+    let url = daemon.url.clone();
     let view = format!(r#"<p id="t">waiting</p><button id="b" onclick="jelly.do('bump')">Bump</button><p id="n"></p><script>
         new EventSource("{stream_url}").onmessage = (e) => {{ t.textContent = "got " + e.data; }};
         jelly.onState((s) => {{ n.textContent = "n=" + s.n; }});
@@ -39,12 +32,11 @@ fn look_and_try_show_a_page_with_an_open_connection() {
         .send_json(json!({"name": "t:x", "view": view, "verbs": "const verbs = { bump(s) { s.n++; } };", "state": {"n": 0}, "by": "test"}))
         .unwrap();
     let jelly = |args: &[&str]| {
-        let out = Command::new(env!("CARGO_BIN_EXE_jelly")).args(["--url", &url]).args(args).output().unwrap();
+        let out = common::jelly().args(["--url", &url]).args(args).output().unwrap();
         String::from_utf8_lossy(&out.stdout).into_owned()
     };
     let seen = jelly(&["look", "t:x", "--text"]);
     let tried = jelly(&["try", "t:x", "--click", "#b"]);
-    let _ = daemon.kill();
     assert!(seen.contains(r#"text "got tick" #t"#), "{seen}");
     assert!(tried.contains(r#"text "n=1" #n"#), "{tried}");
 }
