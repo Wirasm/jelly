@@ -48,11 +48,9 @@ fn pull_gets_assets_from_selected_daemon_with_separate_client_homes() {
         std::fs::write(&path, bytes).unwrap();
         stdout(command(&daemon.url, &client).args(["asset", "sample"]).arg(path).output().unwrap());
     }
-    let (reader, writer) = std::io::pipe().unwrap();
-    drop(reader);
     let closed_dest = temp.path().join("closed-pull");
     let out = command(&daemon.url, &client).args(["pull", "p:sample"]).arg(&closed_dest)
-        .stdout(Stdio::from(writer)).output().unwrap();
+        .stdout(common::closed_pipe()).output().unwrap();
     assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
     assert_core(&closed_dest);
     for (file, bytes) in assets {

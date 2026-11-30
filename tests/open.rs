@@ -52,13 +52,11 @@ fn open_always_prints_the_address_and_reports_browser_failures() {
                 cmd.arg(name);
             }
             let output = cmd.output().unwrap();
-            let (reader, writer) = std::io::pipe().unwrap();
-            drop(reader);
             if exit.is_some() {
                 std::fs::remove_file(&arguments).unwrap();
             }
             let closed = cmd
-                .stdout(std::process::Stdio::from(writer))
+                .stdout(common::closed_pipe())
                 .output()
                 .unwrap();
             assert!(closed.status.success(), "{closed:?}");

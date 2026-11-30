@@ -102,7 +102,8 @@ pub fn closed_pipe() -> Stdio {
     writer.into()
 }
 
-/// `Command::spawn`, never while a `closed_pipe` is being made.
+/// `Command::spawn`, never while a `closed_pipe` is being made. `Daemon` spawns
+/// through it; a bare `spawn` or `output` elsewhere in the test binary does not wait.
 pub fn spawn(command: &mut Command) -> Child {
     let _spawning = SPAWN.lock().unwrap_or_else(|e| e.into_inner());
     command.spawn().unwrap()

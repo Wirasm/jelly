@@ -108,11 +108,9 @@ fn an_unanswered_ask_times_out_with_exit_2() {
 fn answered_ask_exits_quietly_with_closed_stdout() {
     let (d, _dir) = daemon();
     let person = react(&d.url, Duration::ZERO, "answer", json!({"option":"a", "by":"person"}));
-    let (reader, writer) = std::io::pipe().unwrap();
-    drop(reader);
     let out = common::jelly()
         .args(["--url", &d.url, "ask", "t:q", "Q", "--option", "a=A", "--wait", "--timeout", "20"])
-        .stdout(std::process::Stdio::from(writer)).output().unwrap();
+        .stdout(common::closed_pipe()).output().unwrap();
     person.join().unwrap();
     assert!(out.status.success(), "{out:?}");
     let stderr = String::from_utf8(out.stderr).unwrap();

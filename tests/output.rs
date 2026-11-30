@@ -95,9 +95,7 @@ fn item_commands_finish_quietly_with_closed_stdout() {
             daemon.post("/api/jellies/p:x/comment", json!({"text":"bigger", "by":"person"}));
         }
         for args in [vec!["waiting"], vec!["waiting", "p:x"], vec!["ask", "p:s", "--spec", spec.to_str().unwrap()]] {
-            let (reader, writer) = std::io::pipe().unwrap();
-            drop(reader);
-            let out = command(&daemon, temp.path(), "p", &args).stdout(Stdio::from(writer)).output().unwrap();
+            let out = command(&daemon, temp.path(), "p", &args).stdout(common::closed_pipe()).output().unwrap();
             assert!(out.status.success() && out.stderr.is_empty(), "{args:?}: {out:?}");
         }
     }

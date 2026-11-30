@@ -24,7 +24,9 @@ fn look_never_changes_anything_as_the_person() {
         String::from_utf8_lossy(&out.stdout).into_owned()
     };
     let x = look("t:x");
-    // Waits long enough for the jelly page's 1.5 s seen timer.
+    // The jelly page opens the jelly an agent asked it to show, and marks it seen
+    // 800 ms later.
+    daemon.post("/api/jellies/page/do", json!({"verb": "show", "args": {"name": "t:x"}, "by": "test"}));
     let shown = look("page");
     let state: Value = ureq::get(&format!("{url}/api/jellies/t:x/state")).call().unwrap().into_json().unwrap();
     let page: Value = ureq::get(&format!("{url}/api/jellies/page/state")).call().unwrap().into_json().unwrap();

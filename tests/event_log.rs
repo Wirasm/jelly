@@ -155,14 +155,10 @@ fn event_log_failure(failure: Failure, closed_stderr: bool) {
     }
 }
 
+// A failed append writes nothing to stderr, so one stderr is enough here.
 #[test]
-fn event_log_failure_with_closed_stderr_rejects_mutation_and_preserves_store_access() {
+fn event_log_failure_rejects_mutation_and_preserves_store_access() {
     event_log_failure(Failure::Append, true);
-}
-
-#[test]
-fn event_log_failure_with_writable_stderr_rejects_mutation_and_preserves_store_access() {
-    event_log_failure(Failure::Append, false);
 }
 
 #[test]

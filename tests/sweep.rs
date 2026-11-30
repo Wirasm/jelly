@@ -19,12 +19,6 @@ impl Drop for Daemon {
     }
 }
 
-fn closed_pipe() -> Stdio {
-    let (reader, writer) = std::io::pipe().unwrap();
-    drop(reader);
-    writer.into()
-}
-
 enum Stderr<'a> {
     /// Read only for the banner, then closed.
     Banner,
@@ -37,7 +31,7 @@ fn start(home: &Path, stderr: Stderr) -> (Daemon, String, ureq::Agent) {
     let serve = |port: &str, stderr: Stdio| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_jelly"));
         command.args(["serve", "--port", port, "--home"]).arg(home);
-        Daemon(command.stdout(Stdio::null()).stderr(stderr).spawn().unwrap())
+        Daemon(common::spawn(command.stdout(Stdio::null()).stderr(stderr)))
     };
     let agent = ureq::AgentBuilder::new().timeout(LIMIT).build();
     let (daemon, url) = match stderr {
@@ -54,7 +48,7 @@ fn start(home: &Path, stderr: Stderr) -> (Daemon, String, ureq::Agent) {
         // The daemon cannot print its banner, so it gets a port chosen beforehand.
         Stderr::Closed => {
             let port = common::unassigned_port();
-            let mut daemon = serve(&port.to_string(), closed_pipe());
+            let mut daemon = serve(&port.to_string(), common::closed_pipe());
             let url = format!("http://127.0.0.1:{port}");
             let deadline = Instant::now() + LIMIT;
             while agent.get(&format!("{url}/api/jellies")).call().is_err() {

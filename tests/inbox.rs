@@ -298,10 +298,8 @@ fn closed_stdout_leaves_inbox_events_available_for_retry() {
     let daemon = Daemon::start_in(temp.path());
     person_event(&daemon);
     for hook in [false, true] {
-        let (reader, writer) = std::io::pipe().unwrap();
-        drop(reader);
         let mut cmd = command(&daemon, temp.path());
-        cmd.args(["--as", "retry", "hear"]).stdout(Stdio::from(writer));
+        cmd.args(["--as", "retry", "hear"]).stdout(common::closed_pipe());
         if hook { cmd.arg("--hook"); }
         let out = cmd.output().unwrap();
         assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
