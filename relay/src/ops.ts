@@ -6,7 +6,7 @@
 import { Refusal } from "./verbs.ts";
 
 export type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
-export interface Reply { text: string; by: string; at_ms: number }
+export interface Reply { text: string; by: string; at_ms: number; edited?: true }
 export interface Comment { id: string; anchor: Json; text: string; by: string; at_ms: number; resolved: boolean; replies: Reply[] }
 /** An ask as the daemon built and checked it (`store::ask_item`), with the fields this file reads. */
 export interface Ask { id: string; seen?: boolean; title: string; options?: { id: string }[]; group?: string | null; answer?: Json; unasked?: Json; [k: string]: Json | undefined }
@@ -23,7 +23,8 @@ export type Op =
   | { op: "unask"; id: string }
   | { op: "answer"; id: string; option?: string | null; text?: string }
   | { op: "comment"; anchor?: Json; text?: string }
-  | { op: "reply"; id: string; text?: string; resolve?: boolean }
+  | { op: "reply"; id: string; text?: string; resolve?: boolean; edit?: boolean }
+  | { op: "unreply"; id: string }
   | { op: "resolve"; id: string }
   | { op: "send" }
   /** The PIN of the jelly's room locked after `tries` wrong tries. The relay's own. */
@@ -95,6 +96,12 @@ export function apply(d: Doc, op: Op, by: string, now: number, run: RunVerb): Om
   let bump = false;
   const ask = (id: string) => d.asks.find((a) => a.id === id) ?? (() => { throw new Refusal(`${d.name} has no ask ${id}`); })();
   const comment = (id: string) => d.comments.find((c) => c.id === id) ?? (() => { throw new Refusal(`${d.name} has no comment ${id}`); })();
+  /** Where in `c`'s thread the last reply `who` wrote is: the one they may change or take back. */
+  const own = (c: Comment, who: string) => {
+    const i = c.replies.findLastIndex((r) => r.by === who);
+    if (i < 0) throw new Refusal(`${d.name} has no reply by ${who} on comment ${c.id}`);
+    return i;
+  };
   switch (op.op) {
     case "do":
       d.state = run(d.verbs, op.verb, d.state, op.args ?? null, by, now);
@@ -145,9 +152,21 @@ export function apply(d: Doc, op: Op, by: string, now: number, run: RunVerb): Om
       const t = trim(op.text);
       if (!t) throw new Refusal("empty reply");
       const c = comment(op.id);
-      c.replies.push({ text: t, by, at_ms: now });
-      c.resolved = op.resolve === true;
+      if (op.edit === true) {
+        // The author's last reply on the thread gets the new text; the thread stays as it was unless resolved now.
+        c.replies[own(c, by)] = { text: t, by, at_ms: now, edited: true };
+        c.resolved ||= op.resolve === true;
+      } else {
+        c.replies.push({ text: t, by, at_ms: now });
+        c.resolved = op.resolve === true;
+      }
       args = { id: op.id, text: t, resolved: c.resolved, anchor: c.anchor, comment: c.text };
+      if (op.edit === true) args.edited = true;
+      break;
+    }
+    case "unreply": {
+      const c = comment(op.id);
+      args = { id: op.id, text: c.replies.splice(own(c, by), 1)[0].text };
       break;
     }
     case "resolve":

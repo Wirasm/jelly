@@ -213,6 +213,14 @@ pub struct Reply {
     pub text: String,
     pub by: String,
     pub at_ms: u64,
+    /// Its author changed the text after posting it; `at_ms` is when.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub edited: bool,
+}
+
+/// Why `by` cannot change or take back a reply on comment `id`: it wrote none there.
+fn no_reply(name: &str, id: &str, by: &str) -> Error {
+    Error::Invalid(format!("{name} has no reply by {by} on comment {id}"))
 }
 
 /// A jelly's view and state at an earlier version, for `jelly look --compare`.
@@ -431,6 +439,7 @@ pub enum EventKind {
     Working,
     Comment,
     Reply,
+    Unreply,
     Resolve,
     Ask,
     Answer,
@@ -526,6 +535,8 @@ impl Event {
             }
             EventKind::Comment if a["anchor"]["selector"].is_string() => format!("commented on {:?}: {}", s(&a["anchor"]["quote"]), clip(s(&a["text"]))),
             EventKind::Comment => format!("commented on the whole jelly, not one part: {}", clip(s(&a["text"]))),
+            EventKind::Reply if a["edited"] == Value::Bool(true) => format!("changed their reply on comment {}: {}", s(&a["id"]), clip(s(&a["text"]))),
+            EventKind::Unreply => format!("took back their reply on comment {}: {}", s(&a["id"]), clip(s(&a["text"]))),
             EventKind::Reply => format!("replied on comment {}{}: {}", s(&a["id"]), if a["anchor"]["selector"].is_string() { "" } else { " (about the whole jelly)" }, clip(s(&a["text"]))),
             EventKind::Resolve => format!("resolved comment {}", s(&a)),
             EventKind::Undo => "undid the last state change".into(),
@@ -863,7 +874,11 @@ impl Store {
     /// Answers on a comment's thread. A reply leaves the thread resolved only
     /// when it says so: the agent's "done" can close it, and the person's
     /// follow-up on a closed thread opens it again.
-    pub fn reply(&mut self, name: &str, id: &str, text: &str, by: &str, resolve: bool) -> Result<Event, Error> {
+    ///
+    /// With `edit` nothing is added: the last reply `by` wrote on the thread
+    /// gets the new text, and the thread stays open or resolved as it was
+    /// unless `resolve` closes it. Nobody changes another's reply.
+    pub fn reply(&mut self, name: &str, id: &str, text: &str, by: &str, resolve: bool, edit: bool) -> Result<Event, Error> {
         let text = text.trim();
         if text.is_empty() {
             return Err(Error::Invalid("empty reply".into()));
@@ -871,10 +886,30 @@ impl Store {
         let previous_entry = self.jellies.get(name).cloned();
         let entry = self.entry(name)?;
         let f = entry.jelly.comments.iter_mut().find(|f| f.id == id).ok_or_else(|| Error::Invalid(format!("{name} has no comment {id}")))?;
-        f.replies.push(Reply { text: text.into(), by: by.into(), at_ms: now_ms() });
-        f.resolved = resolve;
-        let args = serde_json::json!({"id": id, "text": text, "resolved": resolve, "anchor": f.anchor, "comment": f.text});
+        let said = Reply { text: text.into(), by: by.into(), at_ms: now_ms(), edited: edit };
+        if edit {
+            *f.replies.iter_mut().rfind(|r| r.by == by).ok_or_else(|| no_reply(name, id, by))? = said;
+            f.resolved |= resolve;
+        } else {
+            f.replies.push(said);
+            f.resolved = resolve;
+        }
+        let mut args = serde_json::json!({"id": id, "text": text, "resolved": f.resolved, "anchor": f.anchor, "comment": f.text});
+        if edit {
+            args["edited"] = Value::Bool(true);
+        }
         self.commit(name, EventKind::Reply, by, None, Some(args), Vec::new(), previous_entry)
+    }
+
+    /// Takes back the last reply `by` wrote on a comment's thread. The thread
+    /// stays open or resolved as it was.
+    pub fn unreply(&mut self, name: &str, id: &str, by: &str) -> Result<Event, Error> {
+        let previous_entry = self.jellies.get(name).cloned();
+        let entry = self.entry(name)?;
+        let f = entry.jelly.comments.iter_mut().find(|f| f.id == id).ok_or_else(|| Error::Invalid(format!("{name} has no comment {id}")))?;
+        let own = f.replies.iter().rposition(|r| r.by == by).ok_or_else(|| no_reply(name, id, by))?;
+        let args = serde_json::json!({"id": id, "text": f.replies.remove(own).text});
+        self.commit(name, EventKind::Unreply, by, None, Some(args), Vec::new(), previous_entry)
     }
 
     /// Moves a jelly to another project ("" for none). Its id changes from
@@ -2787,13 +2822,13 @@ mod tests {
         let (_d, mut s) = store();
         s.make("j", "".into(), VERBS.into(), json!({}), "agent", false, "", "").unwrap();
         s.comment("j", json!({"selector": "#a"}), "split this", "person").unwrap();
-        s.reply("j", "c1", "Done, shaped v2", "claude", true).unwrap();
+        s.reply("j", "c1", "Done, shaped v2", "claude", true, false).unwrap();
         assert!(s.get("j").unwrap().comments[0].resolved);
-        s.reply("j", "c1", "not quite", "person", false).unwrap();
+        s.reply("j", "c1", "not quite", "person", false, false).unwrap();
         let f = &s.get("j").unwrap().comments[0];
         assert!(!f.resolved, "a follow-up opens the thread again");
         assert_eq!(f.replies.iter().map(|r| r.by.as_str()).collect::<Vec<_>>(), ["claude", "person"]);
-        assert!(s.reply("j", "c9", "x", "claude", false).is_err());
+        assert!(s.reply("j", "c9", "x", "claude", false, false).is_err());
     }
 
     #[test]
@@ -2810,9 +2845,9 @@ mod tests {
         assert_eq!(s.recent_events("p:j").1.len(), 2);
 
         s.comment("p:j", json!({"selector": "#a"}), "too small", "person:ana").unwrap();
-        s.reply("p:j", "c1", "Bigger now", "claude", false).unwrap();
+        s.reply("p:j", "c1", "Bigger now", "claude", false, false).unwrap();
         assert!(s.get("p:j").unwrap().comments[0].awaiting_person());
-        s.reply("p:j", "c1", "thanks", "person:bo", false).unwrap();
+        s.reply("p:j", "c1", "thanks", "person:bo", false, false).unwrap();
         assert!(!s.get("p:j").unwrap().comments[0].awaiting_person(), "another person's reply is not the agent's");
     }
 

@@ -334,6 +334,7 @@ fn router(app: Shared) -> Router {
         .route("/api/jellies/{name}/comment", post(comment))
         .route("/api/jellies/{name}/resolve", post(resolve))
         .route("/api/jellies/{name}/reply", post(reply))
+        .route("/api/jellies/{name}/unreply", post(unreply))
         .layer(axum::middleware::from_fn_with_state(home, local_only))
         .with_state(app)
 }
@@ -564,14 +565,19 @@ async fn comment(State(app): State<Shared>, Path(name): Path<String>, Json(r): J
     apply(&app, &name, Change { by: by(r.by)?, op: Op::Comment { anchor: r.anchor, text: r.text } }).await
 }
 
+/// A change to one comment's thread that needs no words: resolve, unreply.
 #[derive(Deserialize)]
-struct ResolveReq {
+struct ThreadReq {
     id: String,
     by: Option<String>,
 }
 
-async fn resolve(State(app): State<Shared>, Path(name): Path<String>, Json(r): Json<ResolveReq>) -> Result<Json<Event>, ApiError> {
+async fn resolve(State(app): State<Shared>, Path(name): Path<String>, Json(r): Json<ThreadReq>) -> Result<Json<Event>, ApiError> {
     apply(&app, &name, Change { by: by(r.by)?, op: Op::Resolve { id: r.id } }).await
+}
+
+async fn unreply(State(app): State<Shared>, Path(name): Path<String>, Json(r): Json<ThreadReq>) -> Result<Json<Event>, ApiError> {
+    apply(&app, &name, Change { by: by(r.by)?, op: Op::Unreply { id: r.id } }).await
 }
 
 #[derive(Deserialize)]
@@ -580,11 +586,13 @@ struct ReplyReq {
     text: String,
     #[serde(default)]
     resolve: bool,
+    #[serde(default)]
+    edit: bool,
     by: Option<String>,
 }
 
 async fn reply(State(app): State<Shared>, Path(name): Path<String>, Json(r): Json<ReplyReq>) -> Result<Json<Event>, ApiError> {
-    apply(&app, &name, Change { by: by(r.by)?, op: Op::Reply { id: r.id, text: r.text, resolve: r.resolve } }).await
+    apply(&app, &name, Change { by: by(r.by)?, op: Op::Reply { id: r.id, text: r.text, resolve: r.resolve, edit: r.edit } }).await
 }
 
 #[derive(Deserialize)]
