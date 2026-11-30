@@ -159,11 +159,12 @@ fn run_with_start(mut cli: Cli, start: impl FnOnce(&str, bool) -> Result<(), Str
         }
         Ok(store::full_name(name, &project()))
     };
-    // `show` moves the jelly page, so it reaches nobody unless that page is open.
+    // `show` tells the open jelly pages once, so it reaches nobody unless one is
+    // open. The link opens the jelly page on that jelly.
     let show = |name: Value| -> Result<(), CommandError> {
         let ev = send("POST", &format!("{}/api/show", cli.url), json!({"name": name, "by": by}))?;
-        if ev["visible"] == 0 && !name.is_null() {
-            eprintln!("jelly: nobody has the jelly page open, so nobody sees this yet. Give the person {}/", cli.url);
+        if let Some(name) = name.as_str().filter(|_| ev["visible"] == 0) {
+            eprintln!("jelly: nobody has the jelly page in front, so nobody sees this yet. Give the person {}/#{}", cli.url, encode(name).replace("%3A", ":"));
         }
         report(ev)
     };

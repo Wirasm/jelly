@@ -6,8 +6,7 @@ use common::Daemon;
 use serde_json::{json, Value};
 
 /// `jelly look` renders pages in headless Chrome where nobody is looking. A view
-/// that calls a verb on load, and the jelly page marking tiles as seen, must not
-/// record anything as the person there.
+/// that calls a verb on load must not record anything as the person there.
 #[test]
 fn look_never_changes_anything_as_the_person() {
     let daemon = Daemon::start();
@@ -19,18 +18,24 @@ fn look_never_changes_anything_as_the_person() {
     ureq::post(&format!("{url}/api/jellies"))
         .send_json(json!({"name": "t:x", "view": view, "verbs": "const verbs = { open(s) { s.opens++; } };", "state": {"opens": 0}, "by": "test"}))
         .unwrap();
-    let look = |name: &str| {
-        let out = common::jelly().args(["--url", &url, "look", name, "--text"]).output().unwrap();
-        String::from_utf8_lossy(&out.stdout).into_owned()
-    };
-    let x = look("t:x");
-    // The jelly page opens the jelly an agent asked it to show, and marks it seen
-    // 800 ms later.
-    daemon.post("/api/jellies/page/do", json!({"verb": "show", "args": {"name": "t:x"}, "by": "test"}));
-    let shown = look("page");
+    let out = common::jelly().args(["--url", &url, "look", "t:x", "--text"]).output().unwrap();
+    let x = String::from_utf8_lossy(&out.stdout).into_owned();
     let state: Value = ureq::get(&format!("{url}/api/jellies/t:x/state")).call().unwrap().into_json().unwrap();
-    let page: Value = ureq::get(&format!("{url}/api/jellies/page/state")).call().unwrap().into_json().unwrap();
     assert!(x.contains(r#"text "opens 0" #n"#), "{x}");
     assert_eq!(state["opens"], 0, "{x}");
-    assert!(page["seen"].as_object().is_none_or(|seen| seen.is_empty()), "{page}\n{shown}");
+}
+
+/// `jelly show` is a message to the jelly pages that are open, not something
+/// the daemon keeps: a page opened later, or another tab, has nothing to follow.
+#[test]
+fn a_show_reaches_the_open_pages_and_is_not_kept() {
+    let daemon = Daemon::start();
+    let url = daemon.url.clone();
+    ureq::post(&format!("{url}/api/jellies"))
+        .send_json(json!({"name": "t:x", "view": "<p>x</p>", "verbs": "const verbs = {};", "state": {}, "by": "test"}))
+        .unwrap();
+    let shown = daemon.post("/api/show", json!({"name": "t:x", "by": "agent"}));
+    assert_eq!((&shown["verb"], &shown["args"]["name"]), (&json!("show"), &json!("t:x")), "{shown}");
+    let page: Value = ureq::get(&format!("{url}/api/jellies/page/state")).call().unwrap().into_json().unwrap();
+    assert_eq!(page, json!({}), "{page}");
 }
