@@ -251,7 +251,7 @@ recipe's Pause and Stop buttons do nothing here: no run is listening.
   and it is a week old.
 - While shared, the relay's copy is the live one. The daemon forwards local
   changes (`do`, `set`, `shape`, `ask`, `unask`, `answer`, `comment`, `reply`,
-  `resolve`, `send`) to it, and mirrors every change back over a WebSocket,
+  `unreply`, `resolve`, `send`) to it, and mirrors every change back over a WebSocket,
   so `hear`, `hear --wait` and `look` work as before. Each change carries the
   jelly's count toward Send, which the relay keeps for a shared jelly, so the
   Send button says the same on every link and at home. It keeps working while

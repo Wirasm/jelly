@@ -625,7 +625,7 @@
     const list = ask.el.querySelector(".ap-list");
     const drafts = new Map([...list.querySelectorAll("input[data-id]")].map((i) => [i.dataset.id, i.value]));
     const focused = document.activeElement?.dataset?.id;
-    list.innerHTML = wholeThreads(j).map((c) => `<div class="ap-t">${[c, ...(c.replies || [])].map((m) => `<div class="ap-m${jelly.isPerson(m.by) ? "" : " agent"}"><b>${esc(who(m.by))}</b>${esc(m.text)}</div>`).join("")}
+    list.innerHTML = wholeThreads(j).map((c) => `<div class="ap-t">${[c, ...(c.replies || [])].map((m) => `<div class="ap-m${jelly.isPerson(m.by) ? "" : " agent"}"><b>${esc(who(m.by))}${m.edited ? " · edited" : ""}</b>${esc(m.text)}</div>`).join("")}
       ${c.resolved ? '<div class="ap-done">Resolved</div>' : `<div class="ap-reply"><input data-id="${esc(c.id)}" placeholder="Reply" aria-label="Reply"><button class="btn quiet" data-ap="resolve" data-id="${esc(c.id)}">Resolve</button></div>`}</div>`).join("");
     for (const i of list.querySelectorAll("input[data-id]")) { i.value = drafts.get(i.dataset.id) || ""; if (i.dataset.id === focused) i.focus(); }
     $("fask").innerHTML = askButton(j);

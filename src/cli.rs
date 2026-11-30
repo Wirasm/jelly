@@ -562,7 +562,13 @@ pub enum Cmd {
         /// Close the thread: you dealt with it.
         #[arg(long)]
         resolve: bool,
+        /// Change your last reply on this thread to TEXT instead of adding one.
+        /// The person sees the new text, marked edited.
+        #[arg(long, requires = "text")]
+        edit: bool,
     },
+    /// Take back your last reply on a comment's thread. The person no longer sees it.
+    Unreply { name: String, id: String },
 }
 
 

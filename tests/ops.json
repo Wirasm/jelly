@@ -223,6 +223,40 @@
       ]
     },
     {
+      "name": "the author of a reply changes it or takes it back, and nobody else does",
+      "steps": [
+        { "change": { "op": "comment", "text": "Which function?", "by": "person:ana" },
+          "event": { "kind": "comment", "by": "person:ana", "args": { "id": "c1", "anchor": null, "text": "Which function?" }, "version": 1, "view_rev": 1 } },
+        { "change": { "op": "reply", "id": "c1", "text": "Use parse()", "by": "agent" },
+          "event": { "kind": "reply", "by": "agent", "args": { "id": "c1", "text": "Use parse()", "resolved": false, "anchor": null, "comment": "Which function?" }, "version": 1, "view_rev": 1 } },
+        { "change": { "op": "reply", "id": "c1", "text": "Thanks", "by": "person:ana" },
+          "event": { "kind": "reply", "by": "person:ana", "args": { "id": "c1", "text": "Thanks", "resolved": false, "anchor": null, "comment": "Which function?" }, "version": 1, "view_rev": 1 } },
+        { "change": { "op": "reply", "id": "c1", "text": " Use parse_all() ", "edit": true, "by": "agent" },
+          "event": { "kind": "reply", "by": "agent", "args": { "id": "c1", "text": "Use parse_all()", "resolved": false, "edited": true, "anchor": null, "comment": "Which function?" }, "version": 1, "view_rev": 1 },
+          "jelly": { "unsent": 2, "comments": [
+            { "id": "c1", "anchor": null, "text": "Which function?", "by": "person:ana", "resolved": false,
+              "replies": [{ "text": "Use parse_all()", "by": "agent", "edited": true }, { "text": "Thanks", "by": "person:ana" }] }
+          ] } },
+        { "change": { "op": "reply", "id": "c1", "text": "Use eval()", "edit": true, "by": "other" }, "refused": "t:j has no reply by other on comment c1" },
+        { "change": { "op": "reply", "id": "c1", "text": " ", "edit": true, "by": "agent" }, "refused": "empty reply" },
+        { "change": { "op": "reply", "id": "c9", "text": "x", "edit": true, "by": "agent" }, "refused": "t:j has no comment c9" },
+        { "change": { "op": "reply", "id": "c1", "text": "The test pass", "resolve": true, "by": "agent" },
+          "event": { "kind": "reply", "by": "agent", "args": { "id": "c1", "text": "The test pass", "resolved": true, "anchor": null, "comment": "Which function?" }, "version": 1, "view_rev": 1 } },
+        { "change": { "op": "reply", "id": "c1", "text": "The tests pass", "edit": true, "by": "agent" },
+          "event": { "kind": "reply", "by": "agent", "args": { "id": "c1", "text": "The tests pass", "resolved": true, "edited": true, "anchor": null, "comment": "Which function?" }, "version": 1, "view_rev": 1 } },
+        { "change": { "op": "unreply", "id": "c1", "by": "other" }, "refused": "t:j has no reply by other on comment c1" },
+        { "change": { "op": "unreply", "id": "c9", "by": "agent" }, "refused": "t:j has no comment c9" },
+        { "change": { "op": "unreply", "id": "c1", "by": "agent" },
+          "event": { "kind": "unreply", "by": "agent", "args": { "id": "c1", "text": "The tests pass" }, "version": 1, "view_rev": 1 },
+          "jelly": { "unsent": 2, "comments": [
+            { "id": "c1", "anchor": null, "text": "Which function?", "by": "person:ana", "resolved": true,
+              "replies": [{ "text": "Use parse_all()", "by": "agent", "edited": true }, { "text": "Thanks", "by": "person:ana" }] }
+          ] } },
+        { "change": { "op": "reply", "id": "c1", "text": "Done", "edit": true, "resolve": true, "by": "person:ana" },
+          "event": { "kind": "reply", "by": "person:ana", "args": { "id": "c1", "text": "Done", "resolved": true, "edited": true, "anchor": null, "comment": "Which function?" }, "version": 1, "view_rev": 1 } }
+      ]
+    },
+    {
       "name": "text is trimmed of the same white space on both sides",
       "steps": [
         { "change": { "op": "comment", "text": "\u0085hi﻿", "by": "agent" },

@@ -113,3 +113,32 @@ fn a_whole_jelly_comment_reaches_the_agent_and_its_reply_reaches_the_page() {
     assert_eq!(whole[0]["replies"][0]["text"], "Each step is one PR.");
     assert_eq!(list[0]["replies_waiting"], 1);
 }
+
+/// `jelly reply --edit` and `jelly unreply` reach the reply this agent wrote,
+/// and no other agent's.
+#[test]
+fn an_agent_changes_or_takes_back_its_own_reply_and_nobody_elses() {
+    let d = Daemon::start();
+    let run = |who: &str, args: &[&str]| d.jelly().args(["--project", "t", "--as", who]).args(args).output().unwrap();
+    let replies = || {
+        let j: Value = ureq::get(&format!("{}/api/jellies/t:a", d.url)).call().unwrap().into_json().unwrap();
+        j["comments"][0]["replies"].clone()
+    };
+    new_jelly(&d, "t:a");
+    post(&d, "/t:a/comment", json!({"text": "Which function?", "by": "person"}));
+    assert!(run("claude", &["reply", "a", "c1", "Use parse()"]).status.success());
+
+    for theirs in [&["reply", "a", "c1", "Use eval()", "--edit"][..], &["unreply", "a", "c1"]] {
+        let out = run("codex", theirs);
+        assert!(!out.status.success(), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("t:a has no reply by codex on comment c1"), "{out:?}");
+    }
+    assert_eq!(replies()[0]["text"], "Use parse()");
+
+    assert!(run("claude", &["reply", "a", "c1", "Use parse_all()", "--edit"]).status.success());
+    let after = replies();
+    assert_eq!((after.as_array().unwrap().len(), &after[0]["text"], &after[0]["edited"]), (1, &json!("Use parse_all()"), &json!(true)), "{after}");
+
+    assert!(run("claude", &["unreply", "a", "c1"]).status.success());
+    assert_eq!(replies(), json!([]));
+}

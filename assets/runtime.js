@@ -297,7 +297,7 @@
     if (ev.kind === "make" || ev.view_rev !== boot.viewRev) { reload(); return; }
     if (typeof ev.unsent === "number") { counted++; setUnsent(ev.unsent); }
     else recount();
-    if (ev.kind === "comment" || ev.kind === "resolve" || ev.kind === "reply") refreshThreads().catch(console.error);
+    if (ev.kind === "comment" || ev.kind === "resolve" || ev.kind === "reply" || ev.kind === "unreply") refreshThreads().catch(console.error);
     if (ev.kind === "ask" || ev.kind === "answer" || ev.kind === "unask") refreshThreads().catch(console.error);
 
     if (ev.kind === "working") { working = ev.args ? { what: ev.args, by: ev.by } : null; drawWorking(); }
@@ -508,7 +508,7 @@
       const d = document.createElement("div");
       d.className = "jf-msg" + (isPerson(m.by) ? "" : " agent");
       d.innerHTML = '<div class="jf-by"></div><div class="jf-text"></div>';
-      d.querySelector(".jf-by").textContent = who(m.by);
+      d.querySelector(".jf-by").textContent = who(m.by) + (m.edited ? " · edited" : "");
       d.querySelector(".jf-text").textContent = m.text;
       t.appendChild(d);
     }

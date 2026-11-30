@@ -69,7 +69,12 @@ pub enum Op {
         text: String,
         #[serde(default)]
         resolve: bool,
+        /// Changes the author's last reply on the thread instead of adding one.
+        #[serde(default)]
+        edit: bool,
     },
+    /// Takes back the author's last reply on comment `id`.
+    Unreply { id: String },
     Resolve { id: String },
     Send,
 }
@@ -86,7 +91,8 @@ impl Change {
             Op::Unask { id } => store.unask(name, &id, by),
             Op::Answer { id, option, text } => store.answer(name, &id, option.as_deref(), &text, by),
             Op::Comment { anchor, text } => store.comment(name, anchor, &text, by),
-            Op::Reply { id, text, resolve } => store.reply(name, &id, &text, by, resolve),
+            Op::Reply { id, text, resolve, edit } => store.reply(name, &id, &text, by, resolve, edit),
+            Op::Unreply { id } => store.unreply(name, &id, by),
             Op::Resolve { id } => store.resolve(name, &id, by),
             Op::Send => store.send(name, by),
         }
