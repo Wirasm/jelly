@@ -1,0 +1,6 @@
+# Settings for the Archon Software Factory pack. A run reads this file from the
+# pushed branch, so a change here takes effect once it is merged.
+# No policy documents yet: the factory holds changes to AGENTS.md and what it points to.
+settings:
+  # What .github/workflows/check.yml runs.
+  validate_command: "cargo clippy --locked --all-targets -- -D warnings && cargo test --locked && cd relay && npm ci && npm run check && npm test"
