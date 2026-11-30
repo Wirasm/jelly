@@ -414,18 +414,32 @@
 
   // ---- full size ----------------------------------------------------------------
 
-  // Older local focus echoes must not replace a more recent frame.
-  let focusWrites = Promise.resolve(), pendingFocusWrites = 0;
-  function writeFocus(name) {
-    pendingFocusWrites++;
-    focusWrites = focusWrites.then(() => jelly.do("show", { name })).catch((err) => alert("Could not save your view selection. Try the action again.\n" + err.message)).finally(() => {
-      pendingFocusWrites--;
-      if (!pendingFocusWrites) applyFocus(jelly.state);
-    });
+  // Which jelly is open belongs to this tab: it is the URL's fragment. The
+  // browser's back button closes it, a reload keeps it, and two tabs can differ.
+  const LIST = location.pathname + location.search;
+  function inUrl() {
+    try { return decodeURIComponent(location.hash.slice(1)) || null; } catch { return null; }
   }
+  // Opens `name` full size, or the list with no name. Opening from the list adds
+  // a history entry, so going back returns to the list; anything else replaces it.
+  function go(name) {
+    if (name && !byName(name)) return;
+    const url = name ? "#" + enc(name).replace(/%3A/g, ":") : LIST;
+    if (name && !inUrl()) history.pushState({ list: true }, "", url);
+    else if (!name && history.state?.list) return history.back(); // popstate does the rest
+    else history.replaceState(name ? history.state : null, "", url);
+    follow();
+  }
+  // Shows what the URL names. A jelly that is gone leaves the URL too.
+  function follow() {
+    const name = inUrl();
+    if (name && byName(name) && !removing.has(name)) return openFull(name);
+    if (name) history.replaceState(null, "", LIST);
+    closeFull();
+  }
+  addEventListener("popstate", () => booted && follow());
   let pendingAttend = null, returnTo = null;
-  function openFull(name, fromAgent) {
-    if (!byName(name)) return;
+  function openFull(name) {
     closeAsk(); closeMenu(); hidePeek();
     if (!full) returnTo = document.activeElement?.closest?.(".row")?.id || null;
     if (full !== name) {
@@ -441,25 +455,23 @@
     $("full").hidden = false;
     renderFull();
     setCommenting(false);
-    if (!fromAgent) writeFocus(name);
     setTimeout(() => markSeen(name), 800);
   }
   function renderFull() {
     const j = byName(full);
-    if (!j || removing.has(full)) return closeFull();
+    if (!j || removing.has(full)) return follow();
     $("ftitle").textContent = j.about || j.name;
     $("fask").innerHTML = askButton(j);
     $("fmeta").innerHTML = `<code>${esc(j.name)}</code>${COPY}<span>by ${esc(who(j.made_by))}</span><span>v${j.version}</span><span>${ago(j.updated_ms)}</span>${tags(j, true)}`;
     $("fkeep").textContent = j.archived ? "Restore" : j.kept ? "Stop keeping" : "Keep";
   }
-  function closeFull(fromAgent) {
+  function closeFull() {
     pendingAttend = null;
     if (!full) return;
     closeAsk();
     full = null;
     $("full").hidden = true;
     for (const f of $("full").querySelectorAll("iframe")) f.remove();
-    if (!fromAgent) writeFocus(null);
     render();
     (returnTo && $(returnTo))?.querySelector(".open")?.focus();
   }
@@ -483,7 +495,7 @@
     const list = waiting();
     if (!list.length) return;
     const j = list[(list.findIndex((x) => x.name === full) + 1) % list.length];
-    openFull(j.name);
+    go(j.name);
     attend(j.name, openAsks.find((a) => a.jelly === j.name)?.id);
   }
 
@@ -509,7 +521,7 @@
     if (e.origin !== location.origin) return;
     const d = e.data;
     if (d?.type === "jelly:commenting" && sentBy(e, d.name)) setCommenting(d.on);
-    if (d?.type === "jelly:show" && byName(d.name)) openFull(d.name);
+    if (d?.type === "jelly:show" && byName(d.name)) go(d.name);
     // Keys typed in a jelly that it did not use: the page's shortcuts, as if typed here.
     if (d?.type === "jelly:key" && sentBy(e, d.name)) shortcut(String(d.key));
     if (d?.type === "jelly:reload") {
@@ -680,7 +692,7 @@
     removing.set(name, setTimeout(() => settle(name), 10000));
     $("toast").innerHTML = `<span>Removed <b>${esc(tail(name))}</b></span><button id="unremove">Undo</button><i></i>`;
     $("toast").hidden = false;
-    if (full === name) closeFull(); else render();
+    if (full === name) follow(); else render();
   }
   async function settle(name) {
     clearTimeout(removing.get(name));
@@ -800,7 +812,7 @@
     const b = t("[data-act]");
     if (b?.dataset.act === "copy") return copyText(reference(byName(name)), b);
     if (b?.dataset.act === "menu") return openMenu(name, b);
-    openFull(name);
+    go(name);
     if (t("#waiting")) attend(name, openAsks.find((a) => a.jelly === name)?.id);
   });
   document.querySelector(".fbar").addEventListener("click", (e) => {
@@ -808,7 +820,7 @@
     if (b?.dataset.act === "ask") openAsk(full);
     if (b?.dataset.act === "copy") copyText(reference(byName(full)), b);
   });
-  $("back").onclick = () => closeFull();
+  $("back").onclick = () => go(null);
   $("fnext").onclick = nextWaiting;
   $("fcomment").onclick = toggleComment;
   $("fundo").onclick = () => act(`/api/jellies/${enc(full)}/undo`, {});
@@ -822,7 +834,7 @@
     if (key.length === 1) key = key.toLowerCase();
     if (key === "Escape" && ask) return closeAsk(), true;
     if (key === "Escape" && !$("menu").hidden) return closeMenu(), true;
-    if (key === "Escape" && full) return closeFull(), true;
+    if (key === "Escape" && full) return go(null), true;
     if (key === "n") return nextWaiting(), true;
     if (full) return key === "c" ? (toggleComment(), true) : false;
     if (key === "/") return $("q").focus(), $("q").select(), true;
@@ -858,7 +870,7 @@
     lastWaiting = n;
     if (!booted) {
       booted = true;
-      if (jelly.state.shown && byName(jelly.state.shown)) openFull(jelly.state.shown, true);
+      follow();
     }
   }
 
@@ -876,7 +888,7 @@
     if (!canNotify || Notification.permission !== "granted") return;
     // The tag makes two open jelly pages show one notification, not two.
     const n = new Notification(ev.args?.title || "An agent asks you something", { body: ev.jelly, tag: `${ev.jelly}:${ev.args?.id}` });
-    n.onclick = () => { focus(); n.close(); if (byName(ev.jelly)) openFull(ev.jelly); else location.href = `/j/${enc(ev.jelly)}/`; };
+    n.onclick = () => { focus(); n.close(); if (byName(ev.jelly)) go(ev.jelly); else location.href = `/j/${enc(ev.jelly)}/`; };
   }
 
   // One refresh per burst of changes, 120 ms after the last. A jelly that never
@@ -885,7 +897,17 @@
   let pending = null, burstAt = 0;
   jelly.events((ev) => {
     $("live").classList.add("live");
-    if (ev.jelly === "page") return;
+    if (ev.jelly === "page") {
+      // An agent's `jelly show` puts that jelly up on every open jelly page, once;
+      // with no name it closes the one that is open. The person's own opening
+      // and closing stay in their tab.
+      if (ev.verb === "show" && booted && !jelly.isPerson(ev.by)) {
+        const name = ev.args?.name || null;
+        if (name) unremove(name); // an agent shows it: it is wanted
+        go(name);
+      }
+      return;
+    }
     notify(ev);
     if (ev.view_rev) viewRevs.set(ev.jelly, ev.view_rev);
     if (!jelly.isPerson(ev.by)) { jiggle($("logo")); unremove(ev.jelly); }
@@ -893,17 +915,8 @@
     burstAt ||= Date.now();
     pending = setTimeout(() => { burstAt = 0; refresh(); }, Math.min(120, burstAt + 1000 - Date.now()));
   });
-  function applyFocus(s) {
-    if (s.shown) unremove(s.shown); // an agent shows it: it is wanted
-    if (s.shown && s.shown !== full) openFull(s.shown, true);
-    if (!s.shown && full) closeFull(true);
-  }
-  // An agent focusing the page opens that jelly full size; null closes it.
   jelly.onState((s, ev) => {
-    if (!ev || !booted) return;
-    if (ev.verb === "show" && pendingFocusWrites) return;
-    if (ev.verb === "seen") return render(); // a jelly was looked at: its mark goes
-    applyFocus(s);
+    if (ev?.verb === "seen" && booted) render(); // a jelly was looked at: its mark goes
   });
   // Keep "3m ago" and "archives in 5h" honest, and pick up a project made from the CLI.
   setInterval(() => (document.hidden ? 0 : refresh()), 30000);
@@ -921,7 +934,7 @@
   async function shareClick(e) {
     const b = e.target.closest("[data-share-open], [data-share-who], [data-stop], [data-copylink], [data-revoke]");
     if (!b) return;
-    if (b.dataset.shareOpen) return openFull(shares[b.dataset.shareOpen].jelly);
+    if (b.dataset.shareOpen) return go(shares[b.dataset.shareOpen].jelly);
     if (b.dataset.shareWho) { const name = shares[b.dataset.shareWho].jelly; ui.share = ui.share === name ? null : name; return loadShares(); }
     const [i, k] = (b.dataset.stop ?? b.dataset.copylink ?? b.dataset.revoke).split(":"), s = shares[i], p = s.people[k];
     if (b.dataset.copylink) return copyText(s.links[p.who], b);

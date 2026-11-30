@@ -128,7 +128,7 @@ jelly try plan --click "#add" --type "#title=Tea" --press "#title=Enter"   # use
 jelly look plan --compare v12       # what your change did since v12; --save NAME keeps a version longer
 jelly look plan --text              # one width, no screenshot; --width 390 for one width with a png
 jelly look plan --poster            # save a screenshot as the jelly page's thumbnail
-jelly show plan                    # open it full size on their screen; `jelly show` closes it
+jelly show plan                    # open it full size on every jelly page they have open, once; `jelly show` closes it
 jelly show sketch.html             # one HTML file straight to their screen: a jelly named `sketch`, no verbs or state
 ```
 

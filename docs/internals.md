@@ -185,6 +185,17 @@ daemon's `--wake` task (`server/wake.rs`) follows the log from its end, woken by
 the live bus. The Pi extension (`assets/pi-extension.ts`) runs one
 `jelly hear --wait --json` at a time, each `--since` the Send the last returned.
 
+## Which jelly is open
+
+The jelly page keeps the jelly it has open in its URL's fragment
+(`/#project:name`), so it belongs to the tab: the browser's back button returns
+to the list, a reload keeps it, and two tabs or two devices can show different
+jellies. Nothing about it is saved in the daemon. `jelly show` runs the page's
+`show` verb, which changes no state: its event is the message. Each open jelly
+page opens the named jelly when the event arrives, or closes its jelly when no
+name is given. A page opened later does not see it, so when no page is in
+front the CLI prints the link that opens the page on that jelly.
+
 ## Who is looking
 
 Each open page tells the daemon, over its WebSocket, which jelly it shows and
