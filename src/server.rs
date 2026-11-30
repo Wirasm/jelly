@@ -306,6 +306,7 @@ fn router(app: Shared) -> Router {
         .route("/api/jellies/{name}/screen", post(put_screen))
         .route("/api/jellies/{name}/note", post(note))
         .route("/api/jellies/{name}/look", get(look))
+        .route("/api/renders/{file}", get(saved_render))
         .route("/look-frame/{name}", get(look_frame))
         .route("/probe-frame", get(probe_frame))
         .route("/api/probes/{token}", post(put_probe_screen))
@@ -830,6 +831,21 @@ async fn asset(State(app): State<Shared>, Path((name, file)): Path<(String, Stri
     }
 }
 
+/// A screenshot `look` or `try` saved, by the file name in the path they
+/// report: how a CLI on another machine gets it.
+async fn saved_render(State(app): State<Shared>, Path(file): Path<String>) -> Response {
+    // One name in `renders`, never a path out of it. Not `valid_file`: off
+    // Windows a screenshot is named after its jelly, colon and all.
+    if file.contains(['/', '\\']) || (cfg!(windows) && file.contains(':')) || file.starts_with('.') || !file.ends_with(".png") {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let path = app.store.lock().expect("store lock").home().join("renders").join(&file);
+    match tokio::fs::read(path).await {
+        Ok(bytes) => ([(header::CONTENT_TYPE, "image/png")], bytes).into_response(),
+        Err(_) => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
 #[derive(Deserialize)]
 struct ShareReq {
     /// Whom the link is for; without it, the view-only link.
@@ -1030,6 +1046,21 @@ mod tests {
         for file in [".hidden", ".", "..", "../secret.txt", "sub/secret.txt", "..\\secret.txt", "sub\\secret.txt", absolute.as_str()] {
             let response = asset(State(app.clone()), Path(("test:x".into(), file.into()))).await;
             assert_eq!(response.status(), StatusCode::NOT_FOUND, "{file}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_saved_screenshot_is_served_by_name_and_nothing_else_is() {
+        let (home, app) = app();
+        std::fs::create_dir_all(home.path().join("renders/saved")).unwrap();
+        for (file, bytes) in [("renders/test:x-1280.png", &b"png bytes"[..]), ("renders/saved/v1.json", b"{}"), ("relay.json", b"SECRET"), ("secret.png", b"SECRET")] {
+            std::fs::write(home.path().join(file), bytes).unwrap();
+        }
+        let response = saved_render(State(app.clone()), Path("test:x-1280.png".into())).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap(), &b"png bytes"[..]);
+        for file in ["missing.png", "../secret.png", "..\\secret.png", "../relay.json", "saved/v1.json", "saved"] {
+            assert_eq!(saved_render(State(app.clone()), Path(file.into())).await.status(), StatusCode::NOT_FOUND, "{file}");
         }
     }
 

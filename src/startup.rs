@@ -27,6 +27,17 @@ pub fn is_default_endpoint(value: &str) -> bool {
         && url.password().is_none()
 }
 
+/// Whether the daemon at `value` is on another machine: its address does not
+/// name this one. The files such a daemon saves are not on this disk.
+pub fn away(value: &str) -> bool {
+    match url::Url::parse(value).ok().as_ref().and_then(url::Url::host) {
+        Some(url::Host::Domain(name)) => !matches!(name, "localhost" | "localhost."),
+        Some(url::Host::Ipv4(ip)) => !ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => !(ip.is_loopback() || ip.to_ipv4_mapped().is_some_and(|ip| ip.is_loopback())),
+        None => false,
+    }
+}
+
 enum Probe {
     Ready,
     Waiting { refused: bool, error: String },
@@ -144,7 +155,17 @@ pub fn spawn_detached(mut command: Command) -> std::io::Result<Child> {
 
 #[cfg(test)]
 mod tests {
-    use super::is_default_endpoint;
+    use super::{away, is_default_endpoint};
+
+    #[test]
+    fn a_daemon_is_away_when_its_address_names_another_machine() {
+        for url in ["https://mini.example.ts.net", "http://100.64.0.7:7878", "http://[fd7a::1]:7878"] {
+            assert!(away(url), "{url}");
+        }
+        for url in ["http://127.0.0.1:7878", "http://127.0.0.1:7879", "http://localhost:7878", "http://[::1]:7878", "http://[::ffff:127.0.0.1]:7878", "invalid"] {
+            assert!(!away(url), "{url}");
+        }
+    }
 
     #[test]
     fn default_endpoint_aliases_and_other_targets() {

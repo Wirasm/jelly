@@ -301,6 +301,9 @@ fn run_with_start(mut cli: Cli, start: impl FnOnce(&str, bool) -> Result<(), Str
             let version = format!("{}/api/version", cli.url);
             // None when no daemon runs there, or one from before it had a version.
             let daemon = ureq::get(&version).call().ok().and_then(|r| r.into_json::<Value>().ok());
+            // A daemon on another machine keeps its own install: a restart from
+            // here would start the same build again.
+            let away = startup::away(&cli.url);
             // Waits for the daemon to be up again, which its new start time shows.
             let restart = |daemon: &Value| -> Result<(), String> {
                 send("POST", &format!("{}/api/restart", cli.url), json!({}))?;
@@ -315,7 +318,9 @@ fn run_with_start(mut cli: Cli, start: impl FnOnce(&str, bool) -> Result<(), Str
             };
             if !update::newer(&latest, update::VERSION) {
                 output(format_args!("jelly {} is up to date (latest release: {latest}).\n", update::VERSION))?;
-                if let Some(daemon) = daemon.filter(update::daemon_differs) {
+                if let Some((what, fix)) = daemon.as_ref().and_then(|d| update::mismatch(&cli.url, d)) {
+                    output(format_args!("But {what}. To fix: {fix}.\n"))?;
+                } else if let Some(daemon) = daemon.filter(|d| !away && update::daemon_differs(d)) {
                     restart(&daemon)?;
                     output(format_args!("Restarted the daemon at {}, which ran another build.\n", cli.url))?;
                 }
@@ -327,9 +332,15 @@ fn run_with_start(mut cli: Cli, start: impl FnOnce(&str, bool) -> Result<(), Str
             }
             let setup = update::apply(&exe, &latest)?;
             output(format_args!("{setup}\n"))?;
-            if let Some(daemon) = daemon {
-                restart(&daemon)?;
-                output(format_args!("Restarted the daemon at {}.\n", cli.url))?;
+            match daemon {
+                Some(daemon) if away => if daemon["version"] != latest.as_str() {
+                    output(format_args!("The daemon at {} is on another machine and runs jelly {}: run `jelly update` there too, or press Update now on its jelly page.\n", cli.url, daemon["version"].as_str().unwrap_or("?")))?;
+                },
+                Some(daemon) => {
+                    restart(&daemon)?;
+                    output(format_args!("Restarted the daemon at {}.\n", cli.url))?;
+                }
+                None => {}
             }
             output(format_args!("jelly is now {latest}. Read the jelly skill again before you use jelly: commands and `window.jelly` may have changed.\n"))
         }
@@ -677,7 +688,7 @@ fn run_with_start(mut cli: Cli, start: impl FnOnce(&str, bool) -> Result<(), Str
                     other => break other.map_err(describe)?,
                 }
             };
-            let text = resp.into_string().map_err(|e| e.to_string())?;
+            let text = here(&cli.url, json, resp.into_string().map_err(|e| e.to_string())?)?;
             let seen: Option<Value> = json.then(|| serde_json::from_str(&text)).transpose().map_err(|e| e.to_string())?;
             if poster {
                 let shot = match &seen {
@@ -713,10 +724,11 @@ fn run_with_start(mut cli: Cli, start: impl FnOnce(&str, bool) -> Result<(), Str
             // One render, up to the daemon's 20 s limit, after a wait for a free browser.
             let resp = ureq::post(&url).timeout(std::time::Duration::from_secs(90))
                 .send_json(json!({"steps": steps, "width": width, "png": png, "json": json})).map_err(describe)?;
+            let text = here(&cli.url, json, resp.into_string().map_err(|e| e.to_string())?)?;
             if json {
-                return print(resp.into_json().map_err(|e| e.to_string())?);
+                return print(serde_json::from_str(&text).map_err(|e| e.to_string())?);
             }
-            output(format_args!("{}", resp.into_string().map_err(|e| e.to_string())?))?;
+            output(format_args!("{text}"))?;
             Ok(())
         }
         Cmd::Note { name, text } => report(send("POST", &api(&format!("/{}/note", id(&name)?)), json!({"text": text, "by": by}))?),
@@ -1338,6 +1350,42 @@ fn upload_asset(jelly: &str, file: &str, bytes: &[u8], by: &str) -> Result<Strin
     Ok(format!("assets/{file}  ({} KB)", bytes.len().div_ceil(1024)))
 }
 
+/// What `look` or `try` answered, with its screenshot on this machine. A daemon
+/// on another machine saved the png on its own disk, so the file is fetched
+/// into this home's `renders` and the answer names that copy.
+fn here(url: &str, json: bool, answer: String) -> Result<String, String> {
+    let Some(theirs) = startup::away(url).then(|| png_in(json, &answer)).flatten() else { return Ok(answer) };
+    // The daemon's path, which may be another system's: the name after its last separator.
+    let file = theirs.rsplit(['/', '\\']).next().unwrap_or(&theirs);
+    let mut bytes = Vec::new();
+    ureq::get(&format!("{url}/api/renders/{}", encode(file))).call().map_err(describe)?
+        .into_reader().read_to_end(&mut bytes).map_err(|e| format!("could not fetch the screenshot: {e}"))?;
+    let dir = default_home()?.join("renders");
+    let mine = dir.join(file);
+    std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&mine, bytes)).map_err(|e| format!("{}: {e}", mine.display()))?;
+    Ok(with_png(json, &answer, &theirs, &mine.display().to_string()))
+}
+
+/// The screenshot path in what `look` or `try` answered, if it took one.
+fn png_in(json: bool, answer: &str) -> Option<String> {
+    if json {
+        return serde_json::from_str::<Value>(answer).ok()?["png"].as_str().map(String::from);
+    }
+    // After the path, look says what the picture shows: `png  PATH · desktop on the left, ...`.
+    answer.lines().find_map(|l| l.strip_prefix("png "))
+        .map(|rest| rest.split(" · ").next().unwrap_or(rest).trim().to_string())
+}
+
+/// `answer` with the screenshot at `mine` instead of `theirs`.
+fn with_png(json: bool, answer: &str, theirs: &str, mine: &str) -> String {
+    if !json {
+        return answer.replace(theirs, mine);
+    }
+    let mut v: Value = serde_json::from_str(answer).expect("png_in read this answer");
+    v["png"] = mine.into();
+    v.to_string()
+}
+
 /// Where jellies are kept when no --home is given: $JELLY_HOME or ~/.jelly.
 fn default_home() -> Result<PathBuf, String> {
     std::env::var_os("JELLY_HOME").map(PathBuf::from)
@@ -1393,6 +1441,20 @@ mod tests {
     use super::{answer_line, shown, wait_line, write_output};
     use std::io::{self, Write};
     use serde_json::json;
+
+    #[test]
+    fn a_fetched_screenshot_replaces_the_daemons_path_in_text_and_json() {
+        let theirs = "/Users/mini/.jelly/renders/p:plan-look.png";
+        let text = format!("plan · v3\npng      {theirs} · desktop on the left, phone on the right\nstate    {{}}\n");
+        assert_eq!(super::png_in(false, &text).as_deref(), Some(theirs));
+        assert_eq!(super::with_png(false, &text, theirs, "/here/p:plan-look.png"), "plan · v3\npng      /here/p:plan-look.png · desktop on the left, phone on the right\nstate    {}\n");
+        let answer = json!({"jelly": "p:plan", "png": theirs}).to_string();
+        assert_eq!(super::png_in(true, &answer).as_deref(), Some(theirs));
+        assert_eq!(super::with_png(true, &answer, theirs, "/here/p:plan-look.png"), json!({"jelly": "p:plan", "png": "/here/p:plan-look.png"}).to_string());
+        // A render that took no screenshot has nothing to fetch.
+        assert_eq!(super::png_in(false, "plan · v3\nfailed   no screenshot: the browser failed\n"), None);
+        assert_eq!(super::png_in(true, &json!({"png": null}).to_string()), None);
+    }
 
     #[test]
     fn try_steps_keep_their_order_across_flags() {
