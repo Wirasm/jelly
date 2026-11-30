@@ -50,7 +50,7 @@ impl Drop for Process {
 }
 
 fn command(url: &str, args: &[&str]) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_jelly"));
+    let mut cmd = common::jelly();
     cmd.args(["--url", url, "--project", ""])
         .args(args)
         .env("RUST_BACKTRACE", "1")
