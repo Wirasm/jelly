@@ -44,6 +44,7 @@ The first `jelly` command starts the daemon if it is not running. `JELLY_URL` (o
 `--url`) points the CLI at another daemon; the jelly page is then at that address.
 A daemon on another machine answers only at the address its person gave it with
 `jelly trust`; when `JELLY_URL` is set, use that daemon and never start one here.
+The png paths `look` and `try` print are on this machine either way.
 
 When something about jelly does not work, run `jelly doctor`: one line per
 check, each failing line with the command that fixes it. `jelly update` installs

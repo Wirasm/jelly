@@ -36,8 +36,15 @@ alone decides who gets in. On another machine the CLI uses the address as
 `JELLY_URL`, which is never started on demand. Renders (`look`, `try`, where an
 ask shows) open the daemon's own pages at 127.0.0.1 on the port it listens on,
 whichever address the request came by. What the daemon runs, it runs on its own
-machine: feeds, `hear --wake`'s `codex queue`, and the screenshots `look` and
-`try` save.
+machine: feeds and `hear --wake`'s `codex queue`. It saves the screenshots of
+`look` and `try` in its home's `renders` too, and serves each by file name at
+`/api/renders/FILE`: a CLI whose `--url` names another machine fetches the png
+into its own home's `renders` and prints that path.
+
+Each machine installs its own jelly. `jelly update` restarts only a daemon on
+its own machine. When the daemon on another machine runs another release than
+the CLI, `jelly doctor`, `jelly update` and `jelly hear --hook` say which of the
+two is behind.
 
 ## Updating
 
