@@ -584,6 +584,20 @@ impl From<Error> for BatchError {
     fn from(error: Error) -> Self { Self { events: Vec::new(), error } }
 }
 
+/// The verbs and the state one verb call runs against.
+pub struct VerbRead {
+    verbs: String,
+    state: Value,
+}
+
+impl VerbRead {
+    /// Runs the verb on this copy and returns the state it made. This is the
+    /// slow part of a call, up to the verb's time limit, and touches no store.
+    pub fn run(&self, verb: &str, args: &Value, by: &str) -> Result<Value, Error> {
+        verbs::run(&self.verbs, verb, &self.state, args, by, now_ms()).map_err(Error::Invalid)
+    }
+}
+
 pub struct Store {
     dir: PathBuf,
     jellies: BTreeMap<String, Entry>,
@@ -738,9 +752,28 @@ impl Store {
     /// A verb call that also records the element the person used, and whether
     /// the view made it quiet (then it does not count toward Send).
     pub fn do_verb_from(&mut self, name: &str, verb: &str, args: Value, by: &str, source: Option<Value>, quiet: bool) -> Result<Event, Error> {
+        let read = self.verb_read(name)?;
+        let next = read.run(verb, &args, by)?;
+        Ok(self.commit_verb(name, &read, next, verb, args, by, source, quiet)?.expect("nothing changed the jelly between the read and the commit"))
+    }
+
+    /// What a verb call on the jelly reads. The daemon takes it under the store
+    /// lock and runs the verb after letting the lock go (`App::do_verb`).
+    pub fn verb_read(&self, name: &str) -> Result<VerbRead, Error> {
+        let j = self.get(name)?;
+        Ok(VerbRead { verbs: j.verbs.clone(), state: j.state.clone() })
+    }
+
+    /// Commits `next`, the state a verb made from `read`. `None`, with nothing
+    /// changed, when the jelly's state or verbs are no longer the ones the verb
+    /// read: a commit only ever applies to the state its verb saw.
+    #[allow(clippy::too_many_arguments)]
+    pub fn commit_verb(&mut self, name: &str, read: &VerbRead, next: Value, verb: &str, args: Value, by: &str, source: Option<Value>, quiet: bool) -> Result<Option<Event>, Error> {
         let previous_entry = self.jellies.get(name).cloned();
         let entry = self.entry(name)?;
-        let next = verbs::run(&entry.jelly.verbs, verb, &entry.jelly.state, &args, by, now_ms()).map_err(Error::Invalid)?;
+        if entry.jelly.state != read.state || entry.jelly.verbs != read.verbs {
+            return Ok(None);
+        }
         let mut changed = Vec::new();
         diff(&entry.jelly.state, &next, &mut String::new(), &mut changed);
         let step = Step { state: state_step(&next, &entry.jelly.state), ..Step::before(&entry.jelly) };
@@ -748,7 +781,7 @@ impl Store {
         push_step(entry, step);
         self.source = source;
         self.quiet = quiet;
-        self.commit(name, EventKind::Do, by, Some(verb.into()), Some(args), changed, previous_entry)
+        self.commit(name, EventKind::Do, by, Some(verb.into()), Some(args), changed, previous_entry).map(Some)
     }
 
     /// Replaces the view and/or verbs while keeping state. `about` alone only
@@ -2579,6 +2612,35 @@ mod tests {
         s.undo("labeler", "person").unwrap();
         assert_eq!(s.get("labeler").unwrap().state, json!({"labels": {}}));
         assert!(s.undo("labeler", "person").is_err());
+    }
+
+    #[test]
+    fn a_verb_commits_only_to_the_state_and_verbs_it_read() {
+        let (_d, mut s) = store();
+        s.make("j", "".into(), VERBS.into(), json!({"labels": {}}), "agent", false, "", "").unwrap();
+        let call = |s: &mut Store, read: &VerbRead| {
+            let args = json!({"id": "a", "value": "pass"});
+            let next = read.run("label", &args, "person").unwrap();
+            s.commit_verb("j", read, next, "label", args, "person", None, false).unwrap()
+        };
+        let before = s.sequence();
+
+        let read = s.verb_read("j").unwrap();
+        s.set_state("j", "/labels/b", Some(json!("fail")), "agent").unwrap();
+        assert!(call(&mut s, &read).is_none(), "the state changed after the verb read it");
+
+        let read = s.verb_read("j").unwrap();
+        s.shape("j", None, Some(format!("{VERBS} // reshaped")), None, "agent").unwrap();
+        assert!(call(&mut s, &read).is_none(), "the verbs changed after the verb read them");
+
+        assert_eq!(s.get("j").unwrap().state, json!({"labels": {"b": "fail"}}));
+        assert_eq!(s.sequence(), before + 2, "a refused commit logs nothing");
+
+        let read = s.verb_read("j").unwrap();
+        let ev = call(&mut s, &read).expect("nothing changed in between");
+        assert_eq!(ev.state, Some(json!({"labels": {"a": "pass", "b": "fail"}})));
+        s.undo("j", "person").unwrap();
+        assert_eq!(s.get("j").unwrap().state, json!({"labels": {"b": "fail"}}));
     }
 
     #[test]

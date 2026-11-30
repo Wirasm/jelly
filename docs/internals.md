@@ -158,6 +158,31 @@ not scan the log on each request. An inbox read starts at the end of the log and
 stops at the reader's position, so it never parses the history before that; only a
 new reader's first read parses the whole log.
 
+## Verb calls
+
+Every request that reads or changes a jelly takes the store lock, so nothing
+slow runs under it. A verb can take up to its limit of 1 second, and runs
+outside the lock (`App::do_verb` in `src/server.rs`):
+
+1. Under the store lock, the daemon copies the jelly's verbs and state.
+2. With the lock free, QuickJS runs the verb on that copy, on a thread of
+   tokio's blocking pool, so no async thread waits for it either.
+3. Under the store lock again, the new state is committed only if the jelly
+   still has the state and the verbs the verb read. The commit is what it is
+   for any change: version, undo step, file, event.
+
+If a set, an undo, a shape or a replace changed the jelly while the verb ran,
+nothing is committed and the verb runs again on what is there now. After three
+runs the call fails with 409 and nothing changed. A jelly that was shared while
+the verb ran also gets 409: its live copy is now on the relay, and the caller's
+next call goes there.
+
+One verb runs at a time in the daemon (the `verbs` lock of `App`), for every
+jelly: a call waits for the verb before it, and reads wait for neither. A
+verb's event is numbered when it commits, so events are in the order of the
+commits. Verb calls of a `jelly try` run against the trial's own state and take
+no part in this.
+
 ## Send and waiting
 
 A jelly counts what people did since the last `send` in `unsent`: a person's

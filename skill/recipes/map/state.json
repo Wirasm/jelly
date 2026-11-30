@@ -138,9 +138,9 @@
       "kind": "code",
       "what": "Every write goes through here: take the store lock, run one store change, broadcast its event.",
       "files": [
-        "src/server.rs: App::change, App::change_many"
+        "src/server.rs: App::change, App::change_many, App::do_verb"
       ],
-      "risk": "The lock is what makes verbs run one at a time. Do not write state around it."
+      "risk": "The lock is what puts every change in one order. A verb runs outside it and commits under it. Do not write state around it."
     },
     {
       "id": "bus",
@@ -417,13 +417,13 @@
         },
         {
           "at": "change",
-          "say": "App::change takes the store lock. This lock is why verbs run one at a time.",
-          "cite": "src/server.rs: App::change"
+          "say": "App::do_verb lets one verb run at a time. It holds the store lock to read the jelly and again to commit, not while the verb runs.",
+          "cite": "src/server.rs: App::do_verb"
         },
         {
           "at": "store",
-          "say": "do_verb_from finds the jelly and gives the verb its state.",
-          "cite": "src/store.rs: Store::do_verb_from"
+          "say": "verb_read finds the jelly and copies its verbs and state for the verb.",
+          "cite": "src/store.rs: Store::verb_read"
         },
         {
           "at": "verbs",
