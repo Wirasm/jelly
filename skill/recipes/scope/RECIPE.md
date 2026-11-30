@@ -10,7 +10,6 @@ watches what it costs them. For a pick between a few options, use `jelly ask`.
 jelly make scope --recipe scope --state state.json --about "Scope: <what is being decided>"
 jelly do scope recount                      # writes `result` from your items and levers
 jelly look scope                              # fix every `!` and `error` line; look again on a `failed` one
-jelly show scope
 ```
 
 The example `state.json` is real: what goes into jelly's next release, from the

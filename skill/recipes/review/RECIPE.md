@@ -9,7 +9,6 @@ diff is the backup, not the page.
 jelly make review --recipe review --state state.json --about "Review: <what they asked for>"
 git diff main...HEAD > /tmp/full.diff && jelly asset review /tmp/full.diff
 jelly look review                             # fix every `!` and `error` line; look again on a `failed` one
-jelly show review
 ```
 
 The example `state.json` and `assets/` are a real review: the change that made

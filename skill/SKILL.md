@@ -128,9 +128,16 @@ jelly try plan --click "#add" --type "#title=Tea" --press "#title=Enter"   # use
 jelly look plan --compare v12       # what your change did since v12; --save NAME keeps a version longer
 jelly look plan --text              # one width, no screenshot; --width 390 for one width with a png
 jelly look plan --poster            # save a screenshot as the jelly page's thumbnail
-jelly show plan                    # open it full size on every jelly page they have open, once; `jelly show` closes it
-jelly show sketch.html             # one HTML file straight to their screen: a jelly named `sketch`, no verbs or state
+jelly show plan                    # only when they ask to see it: opens it full size on every jelly page they have open
+jelly show sketch.html             # the same for one HTML file: a jelly named `sketch`, no verbs or state
 ```
+
+**`jelly show` takes over their screen, so run it only when the person asks
+you to pull something up** ("show me", "open the plan"). It replaces whatever
+jelly they are reading, on every jelly page they have open. A jelly you make or
+change appears on their jelly page by itself, marked new, and an ask reaches
+them as a notification: say the jelly's name in your reply and let them open it.
+`jelly show` with no name closes the one that is open.
 
 Run `jelly look` before you focus a jelly or ask about it, read its png, and fix
 every `error` and `!` line. Problems come with a selector you can paste into
