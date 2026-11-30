@@ -78,8 +78,13 @@ struct App {
     feeds: Mutex<std::collections::HashMap<String, feed::FeedRun>>,
     /// The latest release and the update the person started. Memory only.
     update: Mutex<update::Status>,
+    /// Held while a verb runs: verbs run one at a time.
+    verbs: Mutex<()>,
 }
 type Shared = Arc<App>;
+
+/// How often a verb call runs again because the jelly changed under it.
+const VERB_TRIES: usize = 3;
 
 /// One open browser page: the jelly it shows, whether its tab is in front, and
 /// whether that browser may show notifications.
@@ -136,9 +141,36 @@ impl App {
         Ok(Json(json!({"jelly": evs.last().map(|e| e.jelly.clone()), "events": evs.len(), "seq": evs.last().map(|e| e.seq), "state": evs.last().and_then(|e| e.state.clone())})))
     }
 
-    /// Runs one store change and broadcasts its event. The store lock is what
-    /// makes verbs run one at a time. A change a shared jelly's relay makes
-    /// too goes through `apply` instead.
+    /// Calls a verb and broadcasts its event. Verbs run one at a time, and
+    /// outside the store lock: a verb may take a second, and every request
+    /// needs that lock. The verb runs on a copy of the state and is committed
+    /// only if the jelly still has that state and those verbs; if a set, an
+    /// undo or a shape got in between, it runs again on what is there now.
+    /// It blocks for as long as the verb runs, so `apply` keeps it off the
+    /// async threads.
+    fn do_verb(&self, name: &str, verb: &str, args: Value, by: &str, source: Option<Value>, quiet: bool) -> Result<Json<Event>, ApiError> {
+        let _one_at_a_time = self.verbs.lock().expect("verb lock");
+        for _ in 0..VERB_TRIES {
+            let read = self.store.lock().expect("store lock").verb_read(name)?;
+            let next = read.run(verb, &args, by)?;
+            let mut store = self.store.lock().expect("store lock");
+            // Sharing registers the jelly before it copies it to the relay under
+            // this lock, so a jelly not shared here is copied with this change in it.
+            if self.live(name).is_some() {
+                return Err(ApiError::Conflict(format!("{name} was shared while {verb} ran, so it did not apply; call it again")));
+            }
+            if let Some(ev) = store.commit_verb(name, &read, next, verb, args.clone(), by, source.clone(), quiet)? {
+                self.invalidate_screens(&store, std::slice::from_ref(&ev));
+                let _ = self.events.send(ev.clone());
+                return Ok(Json(ev));
+            }
+        }
+        Err(ApiError::Conflict(format!("{name} kept changing while {verb} ran, so it did not apply; call it again")))
+    }
+
+    /// Runs one store change and broadcasts its event. A verb call goes
+    /// through `do_verb`, and a change a shared jelly's relay makes too
+    /// through `apply`.
     fn change(&self, f: impl FnOnce(&mut Store) -> Result<Event, Error>) -> Result<Json<Event>, ApiError> {
         let mut store = self.store.lock().expect("store lock");
         let ev = f(&mut store)?;
@@ -208,7 +240,14 @@ async fn apply(app: &Shared, name: &str, change: Change) -> Result<Json<Event>, 
             change.check()?;
             share::forward(app, &live, &change).await
         }
-        None => app.change(|s| change.apply(s, name)),
+        None => match change {
+            Change { by, op: Op::Do { verb, args, source, quiet } } => {
+                let (app, name) = (app.clone(), name.to_string());
+                tokio::task::spawn_blocking(move || app.do_verb(&name, &verb, args, &by, source, quiet)).await
+                    .map_err(|e| ApiError::Internal(format!("the verb call did not finish: {e}")))?
+            }
+            change => app.change(|s| change.apply(s, name)),
+        },
     }
 }
 
@@ -232,7 +271,7 @@ pub async fn serve(store: Store, listener: tokio::net::TcpListener, note: Option
         store.shape(PAGE, Some(PAGE_VIEW.into()), Some(PAGE_VERBS.into()), None, "jelly").map_err(|e| std::io::Error::other(e.to_string()))?;
     }
     let (tx, _) = broadcast::channel(1024);
-    let app: Shared = Arc::new(App { store: Mutex::new(store), events: tx, screens: Mutex::default(), trials: Mutex::default(), probes: Mutex::default(), shares: Mutex::default(), sharing: Default::default(), open: Mutex::default(), feeds: Mutex::default(), update: Mutex::default() });
+    let app: Shared = Arc::new(App { store: Mutex::new(store), events: tx, screens: Mutex::default(), trials: Mutex::default(), probes: Mutex::default(), shares: Mutex::default(), sharing: Default::default(), open: Mutex::default(), feeds: Mutex::default(), update: Mutex::default(), verbs: Mutex::default() });
     share::resume(&app);
     feed::start(app.clone());
     wake::start(&app);
@@ -949,7 +988,7 @@ async fn show_full(State(app): State<Shared>, Json(r): Json<ShowReq>) -> Result<
     if let Some(n) = &r.name {
         app.store.lock().expect("store lock").get(n)?;
     }
-    let Json(ev) = app.change(|s| s.do_verb(PAGE, "show", json!({"name": r.name}), &by(r.by)?))?;
+    let Json(ev) = apply(&app, PAGE, Change { by: by(r.by)?, op: Op::Do { verb: "show".into(), args: json!({"name": r.name}), source: None, quiet: false } }).await?;
     let mut out = json!(ev);
     // `show` only moves the jelly page, so it reaches nobody unless that page is open.
     out["visible"] = json!(app.visible(PAGE));
@@ -989,8 +1028,74 @@ mod tests {
     fn app() -> (tempfile::TempDir, Shared) {
         let dir = tempfile::tempdir().unwrap();
         let (events, _) = broadcast::channel(32);
-        let app = Arc::new(App { store: Mutex::new(Store::open(dir.path()).unwrap()), events, screens: Mutex::default(), trials: Mutex::default(), probes: Mutex::default(), shares: Mutex::default(), sharing: Default::default(), open: Mutex::default(), feeds: Mutex::default(), update: Mutex::default() });
+        let app = Arc::new(App { store: Mutex::new(Store::open(dir.path()).unwrap()), events, screens: Mutex::default(), trials: Mutex::default(), probes: Mutex::default(), shares: Mutex::default(), sharing: Default::default(), open: Mutex::default(), feeds: Mutex::default(), update: Mutex::default(), verbs: Mutex::default() });
         (dir, app)
+    }
+
+    const SLOW_VERBS: &str = "const verbs = {
+        count(s, { ms }) { const end = Date.now() + ms; while (Date.now() < end) {} s.n = (s.n || 0) + 1; },
+        forever() { for (;;) {} },
+    };";
+
+    fn slow_jelly(app: &Shared) {
+        let _ = app.change(|s| s.make("t:slow", "".into(), SLOW_VERBS.into(), json!({}), "test", false, "", "")).unwrap();
+    }
+
+    fn call(app: &Shared, verb: &str, args: Value) -> tokio::task::JoinHandle<Result<Json<Event>, ApiError>> {
+        let (app, change) = (app.clone(), Change { by: "test".into(), op: Op::Do { verb: verb.into(), args, source: None, quiet: false } });
+        tokio::spawn(async move { apply(&app, "t:slow", change).await })
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_slow_verb_does_not_hold_up_a_read_of_another_jelly() {
+        let (_dir, app) = app();
+        slow_jelly(&app);
+        let _ = app.change(|s| s.make("t:other", "".into(), "const verbs = {};".into(), json!({"x": 1}), "test", false, "", "")).unwrap();
+        // Runs until the verb time limit stops it, a second from now.
+        let slow = call(&app, "forever", Value::Null);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let asked = Instant::now();
+        let Json(other) = show(State(app.clone()), Path("t:other".into())).await.unwrap();
+        let waited = asked.elapsed();
+        assert_eq!(other["state"], json!({"x": 1}));
+        assert!(waited < Duration::from_millis(500), "the read waited {waited:?} for the verb");
+        assert!(!slow.is_finished(), "the read came back while the verb still ran");
+        assert!(slow.await.unwrap().is_err(), "the runaway verb is stopped");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn verb_calls_at_once_on_one_jelly_all_apply_one_after_another() {
+        let (_dir, app) = app();
+        slow_jelly(&app);
+        let calls: Vec<_> = (0..8).map(|_| call(&app, "count", json!({"ms": 20}))).collect();
+        let mut events = Vec::new();
+        for c in calls {
+            events.push(c.await.unwrap().unwrap().0);
+        }
+        events.sort_by_key(|e| e.seq);
+        for (i, ev) in events.iter().enumerate() {
+            assert_eq!(ev.version, i as u64 + 2, "each call is one version after the one before");
+            assert_eq!(ev.state, Some(json!({"n": i + 1})), "each call counted from what the one before left");
+        }
+        let Json(undone) = app.change(|s| s.undo("t:slow", "test")).unwrap();
+        assert_eq!(undone.state, Some(json!({"n": 7})), "each call is its own undo step");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_set_that_lands_while_a_verb_runs_is_not_overwritten() {
+        let (_dir, app) = app();
+        slow_jelly(&app);
+        let slow = call(&app, "count", json!({"ms": 600}));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let Json(set) = app.change(|s| s.set_state("t:slow", "/n", Some(json!(10)), "test")).unwrap();
+        let Json(counted) = slow.await.unwrap().unwrap();
+        // The set normally lands mid-run and the verb runs again on it. On a
+        // stalled machine the verb may finish first; either way it counted
+        // from the state right before its own commit.
+        let n = if counted.seq > set.seq { 11 } else { 1 };
+        assert_eq!(counted.state, Some(json!({"n": n})));
+        let last = if counted.seq > set.seq { 11 } else { 10 };
+        assert_eq!(app.store.lock().unwrap().get("t:slow").unwrap().state, json!({"n": last}));
     }
 
     #[tokio::test]
@@ -1370,7 +1475,7 @@ mod tests {
         assert!(serde_json::from_value::<Screen>(json!({"text": "tokenless", "width":1280, "height":900, "version":1})).is_err());
         let dir = app.store.lock().unwrap().home().to_path_buf();
         let (events, _) = broadcast::channel(32);
-        let restarted = Arc::new(App { store: Mutex::new(Store::open(&dir).unwrap()), events, screens: Mutex::default(), trials: Mutex::default(), probes: Mutex::default(), shares: Mutex::default(), sharing: Default::default(), open: Mutex::default(), feeds: Mutex::default(), update: Mutex::default() });
+        let restarted = Arc::new(App { store: Mutex::new(Store::open(&dir).unwrap()), events, screens: Mutex::default(), trials: Mutex::default(), probes: Mutex::default(), shares: Mutex::default(), sharing: Default::default(), open: Mutex::default(), feeds: Mutex::default(), update: Mutex::default(), verbs: Mutex::default() });
         let previous = owner(&app, "test:x").await;
         let current = owner(&restarted, "test:x").await;
         assert!(post(&restarted, snapshot(&previous, "OLD PAGE", 1)).await.is_err());

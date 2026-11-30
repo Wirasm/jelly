@@ -25,7 +25,9 @@ thing: no aliases for commands, flags or runtime fields.
   `server::apply`: in the store, or on the relay while the jelly is shared. The
   relay makes it again in `relay/src/ops.ts`; `tests/ops.json` says what both
   must do, and both test suites run it. Change the fixture with the change.
-- Verbs run one at a time under the store lock in `server.rs`.
+- Verbs run one at a time (`App::do_verb` in `server.rs`), outside the store lock,
+  and a verb's result is committed only to the state and verbs it read. Do not run
+  a verb while holding the store lock: every request waits for that lock.
 - Shape and create refuse verbs that do not load (`verbs::check`).
 - An event's `state` field goes to live listeners only, never into `events.jsonl`.
 - Browsers get events over one WebSocket per page (`/api/ws`). Do not give views

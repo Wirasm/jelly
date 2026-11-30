@@ -470,7 +470,7 @@ mod tests {
     async fn people_keep_arriving_while_a_local_change_is_on_the_relay() {
         let dir = tempfile::tempdir().unwrap();
         let (events, _) = broadcast::channel(32);
-        let app: Shared = Arc::new(App { store: Mutex::new(crate::store::Store::open(dir.path()).unwrap()), events, screens: Default::default(), trials: Default::default(), probes: Default::default(), shares: Default::default(), sharing: Default::default(), open: Default::default(), feeds: Default::default(), update: Default::default() });
+        let app: Shared = Arc::new(App { store: Mutex::new(crate::store::Store::open(dir.path()).unwrap()), events, screens: Default::default(), trials: Default::default(), probes: Default::default(), shares: Default::default(), sharing: Default::default(), open: Default::default(), feeds: Default::default(), update: Default::default(), verbs: Default::default() });
         app.store.lock().unwrap().make("race", "".into(), "const verbs = { pos() {} };".into(), json!({}), "agent", false, "", "t").unwrap();
 
         let socket: Arc<tokio::sync::Mutex<Option<mpsc::UnboundedSender<String>>>> = Default::default();
@@ -522,7 +522,7 @@ mod tests {
     /// A daemon with an empty store, and the jelly `t:j` in it.
     fn app(dir: &std::path::Path) -> Shared {
         let (events, _) = broadcast::channel(32);
-        let app: Shared = Arc::new(App { store: Mutex::new(crate::store::Store::open(dir).unwrap()), events, screens: Default::default(), trials: Default::default(), probes: Default::default(), shares: Default::default(), sharing: Default::default(), open: Default::default(), feeds: Default::default(), update: Default::default() });
+        let app: Shared = Arc::new(App { store: Mutex::new(crate::store::Store::open(dir).unwrap()), events, screens: Default::default(), trials: Default::default(), probes: Default::default(), shares: Default::default(), sharing: Default::default(), open: Default::default(), feeds: Default::default(), update: Default::default(), verbs: Default::default() });
         app.store.lock().unwrap().make("j", "".into(), "const verbs = { pos() {} };".into(), json!({}), "agent", false, "", "t").unwrap();
         app
     }
@@ -719,7 +719,7 @@ mod tests {
     /// A daemon on a fresh copy of `dir`, started as `serve` starts one.
     fn restart(dir: &std::path::Path) -> Shared {
         let (events, _) = broadcast::channel(32);
-        let app: Shared = Arc::new(App { store: Mutex::new(crate::store::Store::open(dir).unwrap()), events, screens: Default::default(), trials: Default::default(), probes: Default::default(), shares: Default::default(), sharing: Default::default(), open: Default::default(), feeds: Default::default(), update: Default::default() });
+        let app: Shared = Arc::new(App { store: Mutex::new(crate::store::Store::open(dir).unwrap()), events, screens: Default::default(), trials: Default::default(), probes: Default::default(), shares: Default::default(), sharing: Default::default(), open: Default::default(), feeds: Default::default(), update: Default::default(), verbs: Default::default() });
         resume(&app);
         app
     }
@@ -881,7 +881,7 @@ mod tests {
         halt(&live);
 
         let (events, _) = broadcast::channel(32);
-        let restored: Shared = Arc::new(App { store: Mutex::new(crate::store::Store::open(backup.path()).unwrap()), events, screens: Default::default(), trials: Default::default(), probes: Default::default(), shares: Default::default(), sharing: Default::default(), open: Default::default(), feeds: Default::default(), update: Default::default() });
+        let restored: Shared = Arc::new(App { store: Mutex::new(crate::store::Store::open(backup.path()).unwrap()), events, screens: Default::default(), trials: Default::default(), probes: Default::default(), shares: Default::default(), sharing: Default::default(), open: Default::default(), feeds: Default::default(), update: Default::default(), verbs: Default::default() });
         // Shared, but its socket never got to catch up.
         track(&restored, home(&restored).records().unwrap().remove(0));
         let ended = unshare(&restored, "t:j", Stop::Share).await.map_err(|e| format!("{e:?}")).unwrap();
