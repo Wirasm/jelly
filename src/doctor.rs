@@ -69,6 +69,10 @@ fn release() -> Check {
 fn daemon(url: &str) -> Check {
     match ureq::get(&format!("{url}/api/version")).timeout(Duration::from_secs(2)).call() {
         Ok(response) => match response.into_json::<Value>() {
+            Ok(daemon) if startup::away(url) => match update::mismatch(url, &daemon) {
+                Some((what, fix)) => Check::fix(what, fix),
+                None => Check::ok(format!("daemon at {url}, on another machine, the same release as this jelly")),
+            },
             Ok(daemon) if update::daemon_differs(&daemon) => Check::fix(
                 format!("daemon at {url} runs another build ({}) than this jelly ({VERSION})", daemon["version"].as_str().unwrap_or("?")), "jelly update"),
             Ok(_) => Check::ok(format!("daemon at {url}, the same build as this jelly")),

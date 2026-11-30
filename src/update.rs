@@ -104,6 +104,14 @@ pub fn daemon_differs(daemon: &Value) -> bool {
     daemon["version"] != VERSION || daemon["started_ms"].as_u64().zip(installed_ms).is_some_and(|(started, installed)| started < installed)
 }
 
+/// What to say, and what fixes it, when the daemon at `url` is on another
+/// machine and runs another release than this jelly: each machine updates its own.
+pub fn mismatch(url: &str, daemon: &Value) -> Option<(String, &'static str)> {
+    let theirs = daemon["version"].as_str().filter(|v| *v != VERSION && crate::startup::away(url))?;
+    let fix = if newer(theirs, VERSION) { "jelly update" } else { "run `jelly update` on the daemon's machine, or press Update now on its jelly page" };
+    Some((format!("the daemon at {url} runs jelly {theirs} and this machine has {VERSION}"), fix))
+}
+
 const DAY_MS: u64 = 24 * 3600 * 1000;
 
 /// What `jelly hear --hook` last told a session, kept in `hook-told.json` in the home.
@@ -138,7 +146,8 @@ pub fn hook_notice(url: &str, session: &str, user_home: &Path, jelly_home: &Path
         Some(format!("jelly was updated to {VERSION} during this session. Read the jelly skill again before you use jelly: commands and `window.jelly` may have changed."))
     } else {
         let daemon: Option<Value> = ureq::get(&format!("{url}/api/version")).timeout(Duration::from_secs(1)).call().ok().and_then(|r| r.into_json().ok());
-        daemon.filter(|d| d["newer"] == true).map(|d| format!("jelly {} is out; this is {VERSION}. `jelly update` installs it and updates your skill. Tell the person.", d["latest"].as_str().unwrap_or("?")))
+        let other = daemon.as_ref().and_then(|d| mismatch(url, d)).map(|(what, fix)| format!("jelly: {what}, so a command may not work as the skill says. To fix: {fix}. Tell the person."));
+        other.or_else(|| daemon.filter(|d| d["newer"] == true).map(|d| format!("jelly {} is out; this is {VERSION}. `jelly update` installs it and updates your skill. Tell the person.", d["latest"].as_str().unwrap_or("?"))))
     };
     // Sessions that went quiet a month ago are not coming back.
     told.retain(|_, t| now_ms.saturating_sub(t.at_ms) < 30 * DAY_MS);
@@ -152,6 +161,19 @@ pub fn hook_notice(url: &str, session: &str, user_home: &Path, jelly_home: &Path
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_daemon_on_another_machine_with_another_release_says_which_side_to_update() {
+        let mini = "https://mini.example.ts.net";
+        let (what, fix) = mismatch(mini, &json!({"version": "0.0.1"})).unwrap();
+        assert_eq!(what, format!("the daemon at {mini} runs jelly 0.0.1 and this machine has {VERSION}"));
+        assert!(fix.contains("on the daemon's machine"), "{fix}");
+        assert_eq!(mismatch(mini, &json!({"version": "999.0.0"})).unwrap().1, "jelly update");
+        assert_eq!(mismatch(mini, &json!({"version": VERSION})), None);
+        // The daemon on this machine is restarted by `jelly update`, not reported here.
+        assert_eq!(mismatch("http://127.0.0.1:7878", &json!({"version": "0.0.1"})), None);
+    }
 
     #[test]
     fn only_a_later_release_is_an_update() {
