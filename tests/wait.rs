@@ -195,6 +195,7 @@ fn reading_through_an_intervening_change_reaches_the_answer() {
     let answer = daemon.post("/api/jellies/test:plan/asks/a1/answer", json!({"text": "yes", "by": "person"}));
     let first = daemon.wait(token(&asked));
     assert_eq!(first["seq"], change["seq"]);
+    assert_eq!(daemon.wait("seq:0")["seq"], change["seq"], "from the beginning, the agent's own events are passed over");
     assert_ne!(first["kind"], "answer");
     let next = daemon.wait(&format!("seq:{}", first["seq"]));
     assert_eq!(next["seq"], answer["seq"]);
@@ -218,13 +219,4 @@ fn an_unrelated_cursor_cannot_override_the_current_project() {
         assert_eq!(result["seq"], answer["seq"]);
         assert_eq!(result["jelly"], "test:remote");
     }
-}
-
-#[test]
-fn historical_names_from_the_beginning_use_the_current_identity() {
-    let daemon = Plan::start();
-    let asked = daemon.ok(&["ask", "plan", "Which?"]);
-    let answer = daemon.post("/api/jellies/test:plan/asks/a1/answer", json!({"text": "yes", "by": "person"}));
-    assert_eq!(daemon.wait(token(&asked))["seq"], answer["seq"]);
-    assert_eq!(daemon.wait("seq:0")["seq"], answer["seq"]);
 }

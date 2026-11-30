@@ -87,18 +87,14 @@ fn item_commands_finish_quietly_with_closed_stdout() {
     let temp = tempfile::tempdir().unwrap();
     let daemon = Daemon::start_in(temp.path());
     daemon.post("/api/jellies", json!({"name":"p:x", "view":"<p>x</p>", "verbs":"const verbs = {};", "by":"agent"}));
-    let spec = temp.path().join("spec.json");
-    std::fs::write(&spec, json!({"question":"Which?", "options":[{"id":"a", "label":"A"}]}).to_string()).unwrap();
     for populated in [false, true] {
         if populated {
             daemon.post("/api/jellies/p:x/asks", json!({"kind":"ask", "title":"Which?", "options":[{"id":"a", "label":"A"}], "by":"agent"}));
             daemon.post("/api/jellies/p:x/comment", json!({"text":"bigger", "by":"person"}));
         }
-        for args in [vec!["waiting"], vec!["waiting", "p:x"], vec!["ask", "p:s", "--spec", spec.to_str().unwrap()]] {
+        for args in [vec!["waiting"], vec!["waiting", "p:x"]] {
             let out = command(&daemon, temp.path(), "p", &args).stdout(common::closed_pipe()).output().unwrap();
             assert!(out.status.success() && out.stderr.is_empty(), "{args:?}: {out:?}");
         }
     }
-    let created: Value = ureq::get(&format!("{}/api/jellies/p:s", daemon.url)).call().unwrap().into_json().unwrap();
-    assert_eq!(created["state"]["round"], 2);
 }

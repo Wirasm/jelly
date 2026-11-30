@@ -176,40 +176,28 @@ fn inbox_daemon_failures_are_visible_in_hooks() {
     std::fs::remove_dir(home.join("inbox-readers.json")).unwrap();
     let log = std::fs::read_to_string(home.join("events.jsonl")).unwrap();
     let event: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
-    let mut missing_field = event.clone();
-    missing_field.as_object_mut().unwrap().remove("seq");
-    let mut unknown_kind = event.clone();
-    unknown_kind["kind"] = json!("no-such-kind"); // `unknown` itself is a kind: what the mirror records for one it does not know
-    let mut old = missing_field.clone();
-    old["at_ms"] = json!(0);
-    let mut excluded = missing_field.clone();
-    excluded["by"] = json!("agent");
-    let mut other_project = missing_field.clone();
-    other_project["jelly"] = json!("other:sample");
-    for malformed in ["malformed".to_string(), missing_field.to_string(), unknown_kind.to_string(),
-        String::new(), old.to_string(), excluded.to_string(), other_project.to_string()]
-    {
-        std::fs::write(home.join("events.jsonl"), format!("{malformed}\n{log}")).unwrap();
-        let result = command(&daemon, &client).args(["--as", "a", "hear"]).output().unwrap();
-        assert!(!result.status.success());
-        assert!(String::from_utf8_lossy(&result.stderr).contains("could not read inbox"));
-        for _ in 0..2 {
-            let warning = stdout(command(&daemon, &client).args(["--as", "a", "hear", "--hook"]).output().unwrap());
-            assert!(warning.contains("jelly hear failed: could not read inbox"), "{warning}");
-        }
-        assert!(!home.join("inbox-readers.json").exists());
+    // A line that is not an event: every such line fails the same parse, which
+    // the store's own tests cover line by line.
+    let mut malformed = event.clone();
+    malformed.as_object_mut().unwrap().remove("seq");
+    std::fs::write(home.join("events.jsonl"), format!("{malformed}\n{log}")).unwrap();
+    let result = command(&daemon, &client).args(["--as", "a", "hear"]).output().unwrap();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("could not read inbox"));
+    for _ in 0..2 {
+        let warning = stdout(command(&daemon, &client).args(["--as", "a", "hear", "--hook"]).output().unwrap());
+        assert!(warning.contains("jelly hear failed: could not read inbox"), "{warning}");
     }
+    assert!(!home.join("inbox-readers.json").exists());
     std::fs::write(home.join("events.jsonl"), log).unwrap();
     has_event(&stdout(command(&daemon, &client).args(["--as", "a", "hear"]).output().unwrap()));
     assert_eq!(stdout(command(&daemon, &client).args(["--as", "a", "hear", "--hook"]).output().unwrap()), "");
+    // With no daemon, `hear` fails. That the hook then says nothing is in inbox_hook.rs.
     let url = daemon.url.clone();
     drop(daemon);
     let mut cmd = common::jelly();
     configure(&mut cmd, &url, &client);
     assert!(!cmd.args(["--as", "a", "hear"]).output().unwrap().status.success());
-    let mut cmd = common::jelly();
-    configure(&mut cmd, &url, &client);
-    assert_eq!(stdout(cmd.args(["--as", "a", "hear", "--hook"]).output().unwrap()), "");
 }
 
 #[test]
