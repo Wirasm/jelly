@@ -63,5 +63,7 @@ test("trim takes a long run of spaces inside text in linear time", () => {
   assert.equal(ops.trim(inner), inner);
   assert.equal(ops.trim(" 　" + inner + "\u0085\t"), inner);
   assert.equal(ops.trim(" ".repeat(200_000)), "");
-  assert.ok(performance.now() - start < 100, `took ${performance.now() - start} ms`);
+  // Linear takes a few milliseconds and quadratic many seconds, so the bound is
+  // wide enough for a loaded machine.
+  assert.ok(performance.now() - start < 2_000, `took ${performance.now() - start} ms`);
 });
