@@ -211,10 +211,16 @@ open questions. When you acted on the answers: `jelly do sharing applied
 jelly hear                  # what they did in this project since you last asked
 jelly waiting               # asks that wait on them, and their comments, which wait on you
 jelly reply plan c3 "Split it into two steps." --resolve   # done; without --resolve the thread stays open
+jelly reply plan c3 "Split it into three steps." --edit    # your last reply on c3 was wrong: they see this text instead, marked edited
+jelly unreply plan c3                                      # take your last reply on c3 back
 jelly hear --wait plan              # returns when they press Send in plan: they are done for now
 jelly hear --wait plan --every --since seq:42 --timeout 60 --json   # returns on the first change by anyone but you
 jelly hear --wake plan              # Codex: returns at once; their Send starts your next turn
 ```
+
+Correct a wrong reply with `--edit` rather than a second reply, so the person
+reads one answer. `--edit` and `unreply` reach the last reply on that thread
+written under your name (`JELLY_AS` or `--as`), and are refused when there is none.
 
 `jelly hear` prints one line per thing the person did, except that many calls
 of one verb by one person on one jelly show as one line, where the last call

@@ -231,8 +231,10 @@ background, so they match the page they sit on.
 
 While a jelly is shared, the copy on the relay (`relay/`) is the live one.
 Every change the relay can make too is an `op::Change` (`src/op.rs`): `do`,
-`set`, `shape`, `ask`, `unask`, `answer`, `comment`, `reply`, `resolve` and
-`send`, with who makes it. Handlers build one and call `server::apply`, which
+`set`, `shape`, `ask`, `unask`, `answer`, `comment`, `reply`, `unreply`,
+`resolve` and `send`, with who makes it. A reply has no id: `reply` with `edit`
+and `unreply` act on the last reply their `by` wrote on the comment's thread,
+and are refused when it wrote none. Handlers build one and call `server::apply`, which
 makes it in the store, or, for a shared jelly, sends it as it is to the
 relay (`POST /api/live/<share>/op`, `share::forward`). The relay makes it
 with `relay/src/ops.ts`, the same changes written again for the Worker. The

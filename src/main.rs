@@ -613,7 +613,8 @@ fn run_with_start(mut cli: Cli, start: impl FnOnce(&str, bool) -> Result<(), Str
             output(format_args!("{}\n", wait_line(&store::Event::deserialize(&ev).map_err(|e| e.to_string())?)))
         }
         Cmd::Reply { name, id: cid, text: None, .. } => report(send("POST", &api(&format!("/{}/resolve", id(&name)?)), json!({"id": cid, "by": by}))?),
-        Cmd::Reply { name, id: cid, text: Some(text), resolve } => report(send("POST", &api(&format!("/{}/reply", id(&name)?)), json!({"id": cid, "text": text, "resolve": resolve, "by": by}))?),
+        Cmd::Reply { name, id: cid, text: Some(text), resolve, edit } => report(send("POST", &api(&format!("/{}/reply", id(&name)?)), json!({"id": cid, "text": text, "resolve": resolve, "edit": edit, "by": by}))?),
+        Cmd::Unreply { name, id: cid } => report(send("POST", &api(&format!("/{}/unreply", id(&name)?)), json!({"id": cid, "by": by}))?),
         Cmd::Move { name, to } => {
             // Read the feeds first: a refusal here comes before anything changed.
             let home = daemon_home(&cli.url)?;
@@ -1230,6 +1231,8 @@ fn report_line(ev: &Value) -> String {
         "set" => if s(&ev["args"]["pointer"]).is_empty() { "state replaced".into() } else { format!("set {}", s(&ev["args"]["pointer"])) },
         "make" => "made".into(),
         "keep" => if ev["args"] == false { "no longer kept".into() } else { "kept".into() },
+        "reply" if ev["args"]["edited"] == true => "reply changed".into(),
+        "unreply" => "reply taken back".into(),
         k => k.to_string(),
     };
     let changed: Vec<String> = ev["changed"].as_array().into_iter().flatten().filter_map(|c| c.as_str()).filter(|c| !c.is_empty()).map(String::from).collect();
