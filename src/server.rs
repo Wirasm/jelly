@@ -1192,7 +1192,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn see_rechecks_currentness_after_text_and_png_rendering() {
+    async fn look_rechecks_currentness_after_text_and_png_rendering() {
         for png in [false, true] {
             for replace in [false, true] {
                 let (_dir, app) = app();
@@ -1231,7 +1231,7 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn see_png_reports_only_a_screenshot_the_browser_made() {
+    async fn look_png_reports_only_a_screenshot_the_browser_made() {
         use std::os::unix::fs::PermissionsExt;
         // The daemon writes the png from what the browser sends over DevTools, so
         // a browser that quits, even with success, made none.
@@ -1289,7 +1289,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cold_see_waits_for_matching_version_and_width() {
+    async fn cold_look_waits_for_matching_version_and_width() {
         for wrong_width in [false, true] {
             let (_dir, app) = app();
             create_page(&app, "PAGE", false).await;
@@ -1476,7 +1476,7 @@ mod tests {
     }
 
     #[test]
-    fn see_history_does_not_read_unrelated_retained_events() {
+    fn look_history_does_not_read_unrelated_retained_events() {
         let (dir, app) = app();
         let mut store = app.store.lock().unwrap();
         for name in ["quiet", "busy"] {
@@ -1514,7 +1514,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn see_names_who_made_the_current_version_even_after_a_trim() {
+    async fn look_names_who_made_the_current_version_even_after_a_trim() {
         let (_d, app) = app();
         let verbs = "const verbs = { label(s, { id }) { s[id] = 1; } };";
         {
@@ -1533,7 +1533,7 @@ mod tests {
         let version = app.store.lock().unwrap().get("test:x").unwrap().version;
         let current = owner(&app, "test:x").await;
         post_both(&app, snapshot(&current, "PAGE", version)).await.unwrap();
-        let see_x = || async {
+        let look_x = || async {
             let response = look_at_width(app.clone(), "test:x".into(), LookQ { width: Some(1280), height: None, png: false, full: false, json: false, compare: None, save: None },
                 |_, _, _, _| async { Err("no browser".to_string()) }).await.unwrap();
             String::from_utf8(axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap().to_vec()).unwrap()
@@ -1542,14 +1542,14 @@ mod tests {
         let path = app.store.lock().unwrap().events_path();
         let saved = std::fs::read(&path).unwrap();
         std::fs::remove_file(&path).unwrap();
-        let out = see_x().await;
+        let out = look_x().await;
         std::fs::write(&path, saved).unwrap();
         assert!(header(&out).ends_with("last change just now by agent"), "{out}");
         assert!(out.contains(r#"person   just now label {"id":"mine"}"#), "{out}");
         assert!(out.contains(r#"person   just now ana label {"id":"hers"}"#), "{out}");
         assert!(out.contains(r#"comment  c1 on #hers by ana: "bigger""#), "{out}");
         app.store.lock().unwrap().trim_events(2_000, 1 << 20).unwrap();
-        let out = see_x().await;
+        let out = look_x().await;
         assert!(header(&out).ends_with("last change just now"), "the agent's change was trimmed, so no author: {out}");
         assert!(out.contains(r#"person   just now label {"id":"mine"}"#), "{out}");
     }

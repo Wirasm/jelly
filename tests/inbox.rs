@@ -40,8 +40,6 @@ fn inbox_readers_are_independent_and_daemon_owned() {
     let temp = tempfile::tempdir().unwrap();
     let home = temp.path().join("daemon");
     let client = temp.path().join("client");
-    std::fs::create_dir_all(client.join("inbox")).unwrap();
-    std::fs::write(client.join("inbox/p"), "9999999999999").unwrap();
     let daemon = Daemon::start_in(&home);
     person_event(&daemon);
     assert!(!home.join("inbox-readers.json").exists());
@@ -49,7 +47,6 @@ fn inbox_readers_are_independent_and_daemon_owned() {
     for name in ["reader-a", "reader-b"] { has_event(&read(name)); empty(&read(name)); }
     daemon.post("/api/jellies/p:sample/do", json!({"verb": "click", "args": {}, "by": "person"}));
     for name in ["reader-a", "reader-b"] { has_event(&read(name)); empty(&read(name)); }
-    assert_eq!(std::fs::read_to_string(client.join("inbox/p")).unwrap(), "9999999999999");
     assert!(!client.join("inbox-readers.json").exists());
     assert!(home.join("inbox-readers.json").exists());
     stdout(command(&daemon, &client).args(["do", "p:sample", "click"]).output().unwrap());

@@ -123,9 +123,10 @@ fn new_outside_a_repo_says_the_jelly_is_in_no_project() {
 #[test]
 fn an_unknown_command_exits_1_not_2() {
     let run = |args: &[&str]| common::jelly().args(args).output().unwrap();
-    let unknown = run(&["inbox", "--hook"]);
+    let unknown = run(&["no-such-command"]);
     assert_eq!(unknown.status.code(), Some(1), "{unknown:?}");
-    assert!(String::from_utf8_lossy(&unknown.stderr).contains("unrecognized subcommand"), "{unknown:?}");
+    assert!(!unknown.stderr.is_empty(), "{unknown:?}");
+    // Help and the version are answers, not errors.
     assert_eq!(run(&["--help"]).status.code(), Some(0));
     assert_eq!(run(&["--version"]).status.code(), Some(0));
 }

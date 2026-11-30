@@ -14,7 +14,7 @@ fn new_jelly(d: &Daemon, name: &str) {
 }
 
 /// Runs `jelly waiting --json` in project `t` and returns `(jelly, id)` pairs.
-fn comments(d: &Daemon, extra: &[&str]) -> Vec<(String, String)> {
+fn waiting_comments(d: &Daemon, extra: &[&str]) -> Vec<(String, String)> {
     let out = d.jelly()
         .args(["--project", "t", "waiting", "--json"])
         .args(extra)
@@ -32,7 +32,7 @@ fn pairs(p: &[(&str, &str)]) -> Vec<(String, String)> {
 /// The CLI reads comments from the daemon's serialized jelly, so a rename on
 /// either side shows up here as missing comments.
 #[test]
-fn comments_lists_saved_comments_by_jelly_and_project() {
+fn waiting_lists_open_comments_by_jelly_and_project() {
     let d = Daemon::start();
     for name in ["t:a", "t:b", "u:c"] {
         new_jelly(&d, name);
@@ -45,24 +45,24 @@ fn comments_lists_saved_comments_by_jelly_and_project() {
     post(&d, "/u:c/comment", json!({"text": "elsewhere", "by": "person"}));
 
     // Only open comments wait on the agent; a resolved one is dealt with.
-    assert_eq!(comments(&d, &["a"]), pairs(&[("t:a", "c1")]));
-    assert_eq!(comments(&d, &[]), pairs(&[("t:a", "c1")]));
-    let mut all = comments(&d, &["--all"]);
+    assert_eq!(waiting_comments(&d, &["a"]), pairs(&[("t:a", "c1")]));
+    assert_eq!(waiting_comments(&d, &[]), pairs(&[("t:a", "c1")]));
+    let mut all = waiting_comments(&d, &["--all"]);
     all.sort();
     assert_eq!(all, pairs(&[("t:a", "c1"), ("u:c", "c1")]), "--all is every project");
 }
 
 /// `--mine` keeps the jellies made, or last shaped, under this agent's `--as` name.
 #[test]
-fn comments_mine_lists_only_this_agents_jellies() {
+fn waiting_mine_lists_only_this_agents_jellies() {
     let d = Daemon::start();
     for (name, agent) in [("t:a", "ana"), ("t:b", "bo")] {
         post(&d, "", json!({"name": name, "view": "<p>x</p>", "verbs": "const verbs = {};", "state": {}, "by": agent}));
         post(&d, &format!("/{name}/comment"), json!({"text": "bigger", "by": "person"}));
     }
-    assert_eq!(comments(&d, &["--as", "ana", "--mine"]), pairs(&[("t:a", "c1")]));
-    assert_eq!(comments(&d, &["--as", "bo", "--mine"]), pairs(&[("t:b", "c1")]));
-    assert_eq!(comments(&d, &["--as", "ana"]).len(), 2);
+    assert_eq!(waiting_comments(&d, &["--as", "ana", "--mine"]), pairs(&[("t:a", "c1")]));
+    assert_eq!(waiting_comments(&d, &["--as", "bo", "--mine"]), pairs(&[("t:b", "c1")]));
+    assert_eq!(waiting_comments(&d, &["--as", "ana"]).len(), 2);
 
     let out = d.jelly()
         .args(["--project", "t", "waiting", "--mine"])
