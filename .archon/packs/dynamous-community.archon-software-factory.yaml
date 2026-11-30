@@ -1,0 +1,5 @@
+# Settings for the Archon Software Factory on jelly.
+# The factory holds changes to AGENTS.md and the documents it points to.
+settings:
+  # What proves a change, the same as .github/workflows/check.yml.
+  validate_command: "cargo clippy --locked --all-targets -- -D warnings && cargo test --locked && cd relay && npm ci && npm run check && npm test"
