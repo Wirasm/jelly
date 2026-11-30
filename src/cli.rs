@@ -327,7 +327,11 @@ pub enum Cmd {
     },
     /// Take back an ask that no longer applies.
     Unask { name: String, id: String },
-    /// Open a jelly full size on the person's screen. No name closes it.
+    /// Open a jelly full size on the person's screen, when they ask to see it.
+    ///
+    /// It replaces the jelly they are reading, on every jelly page they have
+    /// open, so run it only on their request: a new or changed jelly shows on
+    /// their jelly page without it. No name closes the jelly that is open.
     ///
     /// Give an HTML file instead of a name (`jelly show sketch.html`) to make a
     /// jelly from that one file and show it: no verbs, no state, named after

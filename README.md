@@ -32,8 +32,8 @@ it in their browser while it runs, and you keep changing it.
   jelly and presses Send once; a `jelly hear --wait` you left in the background
   wakes you then, not on every click. `look`, `ask` and `show` tell you whether
   anyone has the jelly on screen.
-- **Small things cost nothing.** `jelly show sketch.html` puts one HTML file on
-  their screen. Jellies nobody keeps are archived after a quiet week and removed
+- **Small things cost nothing.** `jelly show sketch.html` makes a jelly from one
+  HTML file and opens it when they ask to see it. Jellies nobody keeps are archived after a quiet week and removed
   a month later.
 - **Live data outlives your session.** `jelly feed prs refresh --every 120 --
   gh pr list --json number,title` has the daemon run a command on a timer and
@@ -121,11 +121,11 @@ jelly make plan --from ./scratch --about "One line: why this exists"   # view.ht
 jelly recipes                              # starting points: review, plan, compare, triage, map, scope, timeline, monitor, quiz
 jelly look plan                            # desktop and phone: outline, problems, one png
 jelly try plan --click "#add" --type "#title=Tea" --click "#save"     # use it; nothing is saved
-jelly show plan                           # put it in front of them
+jelly show plan                           # when they ask to see it: opens it full size on their screen
 jelly ask plan "Which layout?" --option dense="Dense" --option roomy="Roomy" \
   --recommend roomy --why "Easier to scan on a phone" --at "#grid"
 jelly hear                                # what they did since you last looked
-jelly show sketch.html                    # or one HTML file, straight to their screen
+jelly show sketch.html                    # the same for one HTML file
 jelly hear --wait plan                    # block until they press Send; --every for any change
 jelly do plan add '{"title":"Tea"}'      # run a verb, as a button in the view would
 jelly shape plan --view v2.html          # new view or verbs while it runs; state stays

@@ -8,7 +8,6 @@ understood. It answers "what did everyone pick, and who was fast and right?"
 # Write your own state.json. To change the view or verbs: jelly recipes quiz --out DIR
 jelly make quiz --recipe quiz --state state.json --about "Quiz: <what it is about>"
 jelly try quiz --type "#who=Ana" --click "#go"   # check joining without changing anything
-jelly show quiz
 ```
 
 People join with a name (it becomes `person:<name>` on their events) and wait in
