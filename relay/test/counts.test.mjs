@@ -12,7 +12,6 @@ before(async () => { ({ url } = await server.listen()); });
 after(() => server.close());
 
 const id = (n) => String(n).padStart(22, "a");
-const today = new Date().toISOString().slice(0, 10);
 
 async function publish(share) {
   const doc = { name: "t:plan", about: "", view: "", verbs: "const verbs = {}", state: {}, version: 1, view_rev: 1, comments: [], asks: [] };
@@ -55,6 +54,7 @@ test("counts are for the holder of the publish secret only", async () => {
 });
 
 test("shares, returning shares, opens and people per share land in today's bucket", async () => {
+  const today = new Date().toISOString().slice(0, 10);
   const [a, b] = [id(1), id(2)];
   const link = (n) => String(n).padStart(22, "s");
   await publish(a);

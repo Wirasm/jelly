@@ -4,14 +4,110 @@
 use std::io::{BufRead, BufReader, Read};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
-use std::process::Child;
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU16, Ordering};
-use std::sync::mpsc;
+use std::sync::{mpsc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 /// How long a daemon may take to print its banner on a cold, loaded machine.
 const START: Duration = Duration::from_secs(10);
+
+/// `program` run as from a plain shell: nothing an agent session sets about who
+/// is asking, or from which project, reaches it or the jelly it runs. `cargo test`
+/// inside such a session would otherwise answer as that agent.
+pub fn plain(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    let mut command = Command::new(program);
+    for name in ["JELLY_AS", "JELLY_PROJECT", "JELLY_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"] {
+        command.env_remove(name);
+    }
+    command
+}
+
+/// The jelly under test, run as from a plain shell.
+pub fn jelly() -> Command {
+    plain(env!("CARGO_BIN_EXE_jelly"))
+}
+
+/// `jelly serve` on a port it picks itself, with `home` as its home.
+pub fn serve(home: &Path) -> Command {
+    let mut command = jelly();
+    command.args(["serve", "--port", "0", "--home"]).arg(home);
+    command
+}
+
+/// A running daemon, killed when the test ends, whether it passed or panicked.
+pub struct Daemon {
+    pub child: Child,
+    pub url: String,
+    home: Option<tempfile::TempDir>,
+}
+
+impl Daemon {
+    /// A daemon with a throwaway home of its own.
+    pub fn start() -> Self {
+        let home = tempfile::tempdir().unwrap();
+        let mut daemon = Self::start_in(home.path());
+        daemon.home = Some(home);
+        daemon
+    }
+
+    /// A daemon on a home the test keeps, to put files beside it or start there again.
+    pub fn start_in(home: &Path) -> Self {
+        Self::spawn(&mut serve(home))
+    }
+
+    /// Any other `serve`: one with its own environment, or `serve --temp`.
+    pub fn spawn(serve: &mut Command) -> Self {
+        let mut child = spawn(serve.stdout(Stdio::null()).stderr(Stdio::piped()));
+        let url = served_url(&mut child);
+        Self { child, url, home: None }
+    }
+
+    /// The home of a daemon from `start`.
+    pub fn home(&self) -> &Path {
+        self.home.as_ref().expect("only a daemon from `start` owns its home").path()
+    }
+
+    /// `jelly --url <this daemon>`.
+    pub fn jelly(&self) -> Command {
+        let mut command = jelly();
+        command.args(["--url", &self.url]);
+        command
+    }
+
+    /// Posts `body` to `path` and returns the daemon's answer.
+    pub fn post(&self, path: &str, body: serde_json::Value) -> serde_json::Value {
+        ureq::post(&format!("{}{path}", self.url)).send_json(body).unwrap().into_json().unwrap()
+    }
+}
+
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+// On macOS `std::io::pipe` and `Command::spawn` create pipes without atomic close-on-exec.
+// A child spawned by a parallel test in that gap inherits the pipe: a "closed" stdout then
+// has a live reader, and a piped stdout never reaches EOF. Create and spawn under one lock.
+static SPAWN: Mutex<()> = Mutex::new(());
+
+/// A stdout or stderr whose reader is gone, so every write to it fails.
+pub fn closed_pipe() -> Stdio {
+    let _spawning = SPAWN.lock().unwrap_or_else(|e| e.into_inner());
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    writer.into()
+}
+
+/// `Command::spawn`, never while a `closed_pipe` is being made. `Daemon` spawns
+/// through it; a bare `spawn` or `output` elsewhere in the test binary does not wait.
+pub fn spawn(command: &mut Command) -> Child {
+    let _spawning = SPAWN.lock().unwrap_or_else(|e| e.into_inner());
+    command.spawn().unwrap()
+}
 
 /// Waits for the `jelly on <url>` line `serve` prints once it is listening, then
 /// closes the daemon's stderr pipe, so later writes to it fail.

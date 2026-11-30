@@ -54,20 +54,17 @@ function owner(share, since) {
 }
 const seqs = (batch) => batch.events.map((e) => e.seq);
 
-test("events the daemon saved this week stay on the relay, so a daemon behind hears each one", async () => {
+test("the relay keeps its events, so a daemon behind hears each one after its position", async () => {
   const share = id(1);
   await shared(share);
 
   const a = await owner(share, 0);
   assert.deepEqual(seqs(a.first), [1, 2, 3, 4]);
   assert.ok(a.first.events.every((e) => Math.abs(e.at_ms - Date.now()) < 60_000), "each event carries the relay's time");
-  a.ws.send(JSON.stringify({ saved: 4 }));
-  a.ws.send("ping");
-  await new Promise((r) => setTimeout(r, 100));
   a.ws.close();
 
   const b = await owner(share, 1);
-  assert.deepEqual(seqs(b.first), [2, 3, 4], "nothing a week old, so nothing went");
+  assert.deepEqual(seqs(b.first), [2, 3, 4]);
   assert.deepEqual(b.first.doc.state, { n: 4 }, "the catch-up carries the whole jelly");
   b.ws.close();
   const next = await (await op(share)).json();

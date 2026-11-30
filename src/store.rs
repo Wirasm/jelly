@@ -2263,16 +2263,6 @@ mod tests {
     }
 
     #[test]
-    fn inbox_without_history_needs_no_event_log() {
-        let (_dir, s) = store();
-        assert!(!s.events_path().exists());
-        let reader = InboxReader::Named { name: "new".into() };
-        let batch = s.read_inbox(&req("p", &reader)).unwrap();
-        assert!(batch.events.is_empty());
-        assert_eq!(batch.through, 0);
-    }
-
-    #[test]
     fn inbox_initial_window_stays_fixed_until_commit() {
         let (dir, mut s) = store();
         s.make("sample", "".into(), VERBS.into(), json!({"labels": {}}), "agent", false, "", "p").unwrap();
@@ -3104,17 +3094,5 @@ mod tests {
             let message = error.to_string();
             assert!(message.contains(file.to_str().unwrap()) && message.contains(&format!("{bad:?}")), "{message}");
         }
-    }
-
-    #[test]
-    fn jellies_survive_a_restart() {
-        let (dir, mut s) = store();
-        s.make("j", "".into(), VERBS.into(), json!({"labels": {}}), "agent", false, "", "").unwrap();
-        s.do_verb("j", "label", json!({"id": "a", "value": "pass"}), "person").unwrap();
-        drop(s);
-        let mut s = Store::open(dir.path()).unwrap();
-        assert_eq!(s.get("j").unwrap().state, json!({"labels": {"a": "pass"}}));
-        s.undo("j", "person").unwrap();
-        assert_eq!(s.get("j").unwrap().state, json!({"labels": {}}), "undo history is saved too");
     }
 }

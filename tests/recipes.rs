@@ -1,11 +1,10 @@
 mod common;
+use common::Daemon;
 
-use common::served_url;
 use serde_json::Value;
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 
-const BIN: &str = env!("CARGO_BIN_EXE_jelly");
 const RECIPES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/skill/recipes");
 
 fn ok(output: Output) -> String {
@@ -17,12 +16,11 @@ fn ok(output: Output) -> String {
 #[test]
 fn recipes_list_write_and_make_jellies_from_any_directory() {
     let temp = tempfile::tempdir().unwrap();
-    let mut daemon = Command::new(BIN).args(["serve", "--port", "0", "--home"]).arg(temp.path().join("daemon"))
-        .stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
-    let url = served_url(&mut daemon);
+    let daemon = Daemon::start_in(&temp.path().join("daemon"));
+    let url = daemon.url.clone();
     let jelly = |args: &[&str]| {
-        Command::new(BIN).current_dir(temp.path()).args(["--url", &url, "--project", "p"]).args(args)
-            .env_remove("JELLY_AS").stdin(Stdio::null()).output().unwrap()
+        common::jelly().current_dir(temp.path()).args(["--url", &url, "--project", "p"]).args(args)
+            .stdin(Stdio::null()).output().unwrap()
     };
 
     let mut names: Vec<String> = std::fs::read_dir(RECIPES).unwrap().flatten()
@@ -77,7 +75,4 @@ fn recipes_list_write_and_make_jellies_from_any_directory() {
     let unknown = jelly(&["make", "x", "--recipe", "nope"]);
     assert!(!unknown.status.success());
     assert!(String::from_utf8_lossy(&unknown.stderr).contains("there are compare, map, monitor"), "{unknown:?}");
-
-    let _ = daemon.kill();
-    let _ = daemon.wait();
 }

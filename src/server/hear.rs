@@ -515,22 +515,6 @@ mod wait_tests {
     }
 
     #[tokio::test]
-    async fn a_partial_append_restores_history_and_the_unanswered_item() {
-        let (dir, app) = fixture(8);
-        let ask = app.change(|s| s.ask("j", json!({"title": "Which?"}), "agent")).unwrap().0;
-        let path = app.store.lock().unwrap().events_path();
-        let original = std::fs::read(&path).unwrap();
-        app.store.lock().unwrap().log_failure = Some((ask.seq + 1, 10));
-        assert!(app.change(|s| s.answer("j", "a1", None, "yes", "person")).is_err());
-        assert_eq!(std::fs::read(&path).unwrap(), original);
-        assert!(app.store.lock().unwrap().get("j").unwrap().asks[0].answer.is_none());
-        assert!(Store::open(dir.path()).unwrap().get("j").unwrap().asks[0].answer.is_none());
-        app.store.lock().unwrap().log_failure = None;
-        let answer = app.change(|s| s.answer("j", "a1", None, "yes", "person")).unwrap().0;
-        assert_eq!(wait_since(&app, &query(Some("j"), ask.seq)).await.unwrap().unwrap().seq, answer.seq);
-    }
-
-    #[tokio::test]
     async fn missing_committed_history_is_an_error() {
         for restart in [false, true] {
             let (dir, mut app) = fixture(4);

@@ -3,11 +3,12 @@
 #![cfg(unix)]
 
 mod common;
+use common::Daemon;
 
 use serde_json::{json, Value};
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
-use std::process::{Child, Command, Output, Stdio};
+use std::process::Output;
 
 const PULL: &str = "https://github.com/o/r/pull/7";
 
@@ -16,25 +17,15 @@ const PULL: &str = "https://github.com/o/r/pull/7";
 /// was handed (`body`), and answers `gh pr view` with `view.json`.
 struct Room {
     dir: tempfile::TempDir,
-    daemon: Child,
-    url: String,
-}
-
-impl Drop for Room {
-    fn drop(&mut self) {
-        let _ = self.daemon.kill();
-        let _ = self.daemon.wait();
-    }
+    daemon: Daemon,
 }
 
 impl Room {
     fn new() -> Room {
         let dir = tempfile::tempdir().unwrap();
-        let mut daemon = Command::new(env!("CARGO_BIN_EXE_jelly")).args(["serve", "--port", "0", "--home"]).arg(dir.path().join("home"))
-            .stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
-        let url = common::served_url(&mut daemon);
-        let room = Room { dir, daemon, url };
-        let post = |path: &str, body: Value| { ureq::post(&format!("{}/api/jellies{path}", room.url)).send_json(body).unwrap(); };
+        let daemon = Daemon::start_in(&dir.path().join("home"));
+        let room = Room { dir, daemon };
+        let post = |path: &str, body: Value| { room.daemon.post(&format!("/api/jellies{path}"), body); };
         post("", json!({"name": "t:hero", "view": "<h1 id=title>Checkout</h1>", "verbs": "const verbs = {};", "state": {}, "by": "test", "about": "Which hero ships"}));
         post("/t:hero/asks", json!({"title": "Which hero?", "options": [{"id": "bold", "label": "Bold gradient"}, {"id": "quiet", "label": "Quiet white"}], "by": "agent"}));
         post("/t:hero/asks/a1/answer", json!({"option": "quiet", "text": "keep the button blue", "by": "person:ana@example.com"}));
@@ -60,7 +51,7 @@ impl Room {
     }
 
     fn pr(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_jelly")).args(["--url", &self.url, "pr", "t:hero"]).args(args).env("JELLY_GH", self.at("gh")).output().unwrap()
+        self.daemon.jelly().args(["pr", "t:hero"]).args(args).env("JELLY_GH", self.at("gh")).output().unwrap()
     }
 
     fn read(&self, file: &str) -> String {
