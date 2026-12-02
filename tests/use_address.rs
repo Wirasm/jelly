@@ -25,6 +25,15 @@ fn closed() -> String {
     format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port())
 }
 
+/// The jelly under test never reads the person's own saved address: with one
+/// in the home `cargo test` runs with, a test would reach their daemon.
+#[test]
+fn tests_do_not_see_the_address_saved_on_this_machine() {
+    let (ok, out, err) = run(jelly().arg("use"));
+    assert!(ok, "{err}");
+    assert_eq!(out, "http://127.0.0.1:7878 (this machine)\n");
+}
+
 #[test]
 fn a_saved_address_is_used_unless_the_flag_or_jelly_url_names_another() {
     let (saved, env, flag) = (Daemon::start(), Daemon::start(), Daemon::start());
