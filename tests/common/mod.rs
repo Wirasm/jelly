@@ -14,11 +14,12 @@ use std::time::{Duration, Instant};
 const START: Duration = Duration::from_secs(10);
 
 /// `program` run as from a plain shell: nothing an agent session sets about who
-/// is asking, or from which project, reaches it or the jelly it runs. `cargo test`
-/// inside such a session would otherwise answer as that agent.
+/// is asking, from which project, or which daemon it uses reaches it or the
+/// jelly it runs. `cargo test` inside such a session would otherwise answer as
+/// that agent, or reach the person's own daemon.
 pub fn plain(program: impl AsRef<std::ffi::OsStr>) -> Command {
     let mut command = Command::new(program);
-    for name in ["JELLY_AS", "JELLY_PROJECT", "JELLY_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"] {
+    for name in ["JELLY_URL", "JELLY_AS", "JELLY_PROJECT", "JELLY_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"] {
         command.env_remove(name);
     }
     command

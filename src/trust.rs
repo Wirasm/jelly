@@ -32,14 +32,17 @@ pub fn set(home: &Path, address: &str) -> Result<Option<String>, String> {
             _ => Ok(None),
         };
     }
-    let origin = origin(address)?;
+    let (origin, local) = origin(address)?;
+    if local {
+        return Err(format!("{address} is this machine, where jelly already answers"));
+    }
     std::fs::write(&path, serde_json::to_string(&origin).expect("serializes") + "\n").map_err(fail)?;
     Ok(Some(origin))
 }
 
 /// `address` as a browser writes an origin: scheme, host, and the port when it
-/// is not the scheme's own.
-fn origin(address: &str) -> Result<String, String> {
+/// is not the scheme's own. True when it names this machine.
+pub fn origin(address: &str) -> Result<(String, bool), String> {
     let url = url::Url::parse(address).map_err(|e| format!("{address}: {e}; give an address such as https://mini.example.ts.net"))?;
     if !matches!(url.scheme(), "http" | "https") {
         return Err(format!("{address}: the address must start with http:// or https://"));
@@ -53,10 +56,7 @@ fn origin(address: &str) -> Result<String, String> {
         Some(url::Host::Ipv6(ip)) => std::net::IpAddr::V6(ip).to_canonical().is_loopback(),
         None => return Err(format!("{address}: the address has no host")),
     };
-    if local {
-        return Err(format!("{address} is this machine, where jelly already answers"));
-    }
-    Ok(url.origin().ascii_serialization())
+    Ok((url.origin().ascii_serialization(), local))
 }
 
 /// Whether a request with this `Host`, and this `Origin` when a browser sent

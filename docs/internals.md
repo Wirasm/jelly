@@ -17,7 +17,14 @@ For an isolated run: `jelly serve --temp` starts a throwaway daemon on a free po
 with a fresh home, prints `jelly on URL` first, and removes the home when stopped;
 then use `jelly --url URL ls`. On-demand startup applies only to the default
 local endpoint, including `http://localhost:7878` and equivalent URL spellings;
-other `--url` / `JELLY_URL` targets must already be running.
+other targets must already be running.
+
+The CLI picks its daemon in `choose_daemon` (`src/main.rs`): `--url`, then
+`JELLY_URL`, then the address `jelly use ADDRESS` saved in `use.json` in the
+CLI's home (`src/address.rs`), then the default. `jelly use` saves only an
+address where `/api/version` answers. A `use.json` that cannot be read fails
+every command but `use` and `serve`, so a broken file never falls back to a
+daemon on this machine.
 
 ## The trusted address
 
@@ -32,8 +39,8 @@ machine, in the home `/api/version` reports.
 
 Nothing else changes: a proxy on that machine, such as `tailscale serve --bg
 7878`, serves the address and passes requests on with their `Host`, and it
-alone decides who gets in. On another machine the CLI uses the address as
-`JELLY_URL`, which is never started on demand. Renders (`look`, `try`, where an
+alone decides who gets in. On another machine, `jelly use ADDRESS` makes it
+the CLI's daemon, which is never started on demand. Renders (`look`, `try`, where an
 ask shows) open the daemon's own pages at 127.0.0.1 on the port it listens on,
 whichever address the request came by. What the daemon runs, it runs on its own
 machine: feeds and `hear --wake`'s `codex queue`. It saves the screenshots of

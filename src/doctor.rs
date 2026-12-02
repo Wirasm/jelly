@@ -3,7 +3,7 @@
 
 use crate::setup::{self, State};
 use crate::update::{self, VERSION};
-use crate::{server, startup};
+use crate::{address, server, startup};
 use serde::Serialize;
 use serde_json::Value;
 use std::path::Path;
@@ -35,8 +35,8 @@ impl Check {
 
 /// Checks this jelly, the daemon at `url`, the browser, and what `setup` keeps
 /// for each agent in `home`.
-pub fn run(home: &Path, url: &str) -> Vec<Check> {
-    let mut checks = vec![release(), daemon(url)];
+pub fn run(home: &Path, url: &str, from: address::From) -> Vec<Check> {
+    let mut checks = vec![release(), daemon(url, from)];
     checks.push(match server::browser() {
         Some(browser) => Check::ok(format!("browser for `look` and `try`: {browser}")),
         None => Check::fix("no browser for `look` and `try`".into(), "install Chrome, Chromium, Edge or Brave, or set JELLY_CHROME to a browser binary"),
@@ -66,25 +66,32 @@ fn release() -> Check {
     }
 }
 
-fn daemon(url: &str) -> Check {
+fn daemon(url: &str, from: address::From) -> Check {
+    // The address and, unless it is this machine's own, where it came from.
+    let at = match from {
+        address::From::Default => url.to_string(),
+        from => format!("{url} ({})", from.describe()),
+    };
     match ureq::get(&format!("{url}/api/version")).timeout(Duration::from_secs(2)).call() {
         Ok(response) => match response.into_json::<Value>() {
             Ok(daemon) if startup::away(url) => match update::mismatch(url, &daemon) {
                 Some((what, fix)) => Check::fix(what, fix),
-                None => Check::ok(format!("daemon at {url}, on another machine, the same release as this jelly")),
+                None => Check::ok(format!("daemon at {at}, on another machine, the same release as this jelly")),
             },
             Ok(daemon) if update::daemon_differs(&daemon) => Check::fix(
-                format!("daemon at {url} runs another build ({}) than this jelly ({VERSION})", daemon["version"].as_str().unwrap_or("?")), "jelly update"),
-            Ok(_) => Check::ok(format!("daemon at {url}, the same build as this jelly")),
-            Err(e) => Check::fix(format!("daemon at {url} did not say its version ({e})"), "run `jelly serve` for details"),
+                format!("daemon at {at} runs another build ({}) than this jelly ({VERSION})", daemon["version"].as_str().unwrap_or("?")), "jelly update"),
+            Ok(_) => Check::ok(format!("daemon at {at}, the same build as this jelly")),
+            Err(e) => Check::fix(format!("daemon at {at} did not say its version ({e})"), "run `jelly serve` for details"),
         },
+        Err(ureq::Error::Transport(_)) if from == address::From::Saved => Check::fix(
+            format!("no daemon answers at {at}"), "start it on that machine, or `jelly use \"\"` to use the daemon on this one"),
         Err(ureq::Error::Transport(t)) if t.kind() == ureq::ErrorKind::ConnectionFailed => {
             if startup::is_default_endpoint(url) {
-                Check::ok(format!("no daemon at {url}: the next jelly command starts it"))
+                Check::ok(format!("no daemon at {at}: the next jelly command starts it"))
             } else {
-                Check::unknown(format!("no daemon at {url}"))
+                Check::unknown(format!("no daemon at {at}"))
             }
         }
-        Err(e) => Check::fix(format!("daemon at {url} does not answer ({e})"), "run `jelly serve` for details"),
+        Err(e) => Check::fix(format!("daemon at {at} does not answer ({e})"), "run `jelly serve` for details"),
     }
 }
