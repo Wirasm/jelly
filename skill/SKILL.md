@@ -40,10 +40,13 @@ each gains and costs, what each looks like, and which you recommend and why.
 Give at least two options, three or more when you can; a recommendation without
 alternatives or a reason is refused. Never hand the person an empty question.
 
-The first `jelly` command starts the daemon if it is not running. `JELLY_URL` (or
-`--url`) points the CLI at another daemon; the jelly page is then at that address.
-A daemon on another machine answers only at the address its person gave it with
-`jelly trust`; when `JELLY_URL` is set, use that daemon and never start one here.
+The first `jelly` command starts the daemon if it is not running. `jelly use
+ADDRESS` saves another machine's daemon for every command on this one; `--url`
+and `JELLY_URL` override it per command or shell. The jelly page is then at that
+address. A daemon on another machine answers only at the address its person
+gave it with `jelly trust`. While another daemon is in use, jelly never starts
+one here: if it does not answer, say so; do not start one yourself. `jelly use`
+prints the daemon in use and where it came from.
 The png paths `look` and `try` print are on this machine either way.
 
 When something about jelly does not work, run `jelly doctor`: one line per
@@ -333,6 +336,7 @@ jelly project launch --rm        # remove it; it must hold no jelly
 jelly find three issues          # the person named a jelly loosely: which one, and its state
 jelly serve --temp               # a throwaway daemon (free port, fresh home); use its URL as JELLY_URL
 jelly trust https://mini.example.ts.net   # on the daemon's machine: it also answers requests that come by that address, behind the person's proxy; "" trusts none
+jelly use https://mini.example.ts.net     # on the other machines: every jelly command there uses that daemon; "" goes back to this machine's
 jelly pull plan ./plan           # the full jelly into a folder: view.html, verbs.js, state.json, assets/
 jelly dev plan ./plan            # shape the jelly on every save in that folder
 jelly asset plan shot.png demo.mp4   # files beside the jelly; the view uses assets/shot.png

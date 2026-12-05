@@ -8,9 +8,13 @@ use std::path::PathBuf;
 #[derive(Parser)]
 #[command(name = "jelly", version = crate::update::VERSION, about = "Small live apps that agents and people shape while they run")]
 pub struct Cli {
-    /// Daemon address for client commands.
+    /// Daemon address for client commands. Without it and JELLY_URL, the
+    /// address saved with `jelly use`, else the daemon on this machine.
     #[arg(long, env = "JELLY_URL", default_value = startup::DEFAULT_URL, global = true)]
     pub url: String,
+    /// Where `url` came from, set in `main` from the parsed arguments.
+    #[arg(skip = crate::address::From::Default)]
+    pub url_from: crate::address::From,
     /// Who this change is from, recorded on every event (default: agent).
     #[arg(long = "as", env = "JELLY_AS", global = true)]
     pub by: Option<String>,
@@ -487,10 +491,21 @@ pub enum Cmd {
     /// Run it on the daemon's machine. The daemon still listens on 127.0.0.1
     /// only and has no login: serve the address with a proxy on that machine,
     /// such as `tailscale serve --bg 7878`, and whoever the proxy lets in can
-    /// use every jelly. On the other machines, set JELLY_URL to the address.
+    /// use every jelly. On the other machines, run `jelly use` with the address.
     /// Without an address, prints the trusted one; "" trusts none.
     Trust {
         /// The address the proxy serves, with no path. (Not named `url`: that would collide with the global --url.)
+        address: Option<String>,
+    },
+    /// Use the daemon on another machine from this one, for every shell and
+    /// agent here: `jelly use https://mini.example.ts.net`. Saved in
+    /// $JELLY_HOME/use.json; --url and JELLY_URL still win. While an address
+    /// is saved, jelly never starts a daemon on this machine: when that one
+    /// does not answer, commands fail and say so. Refuses an address where no
+    /// jelly daemon answers. Without an address, prints the one in use and
+    /// where it came from; "" goes back to the daemon on this machine.
+    Use {
+        /// The daemon's address, with no path, as `jelly trust` named it on that machine.
         address: Option<String>,
     },
     /// Use the relay you deployed (relay/ in the jelly repo) for share links.

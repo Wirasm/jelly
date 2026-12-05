@@ -1,5 +1,6 @@
 //! `jelly`: the daemon and the CLI agents use to make and shape jellies.
 
+mod address;
 mod cli;
 mod design;
 mod disk;
@@ -66,6 +67,10 @@ fn main() -> ExitCode {
         std::process::exit(if e.use_stderr() { 1 } else { 0 })
     });
     let mut cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
+    if let Err(e) = choose_daemon(&mut cli, matches.value_source("url")) {
+        eprintln!("jelly: {e}");
+        return ExitCode::FAILURE;
+    }
     if let (Cmd::Try { steps, .. }, Some(m)) = (&mut cli.cmd, matches.subcommand_matches("try")) {
         match try_steps(m) {
             Ok(s) => *steps = s,
@@ -121,6 +126,29 @@ fn split_target(s: &str) -> Option<(&str, &str)> {
     None
 }
 
+/// Sets the daemon address: `--url`, then JELLY_URL, then the one saved with
+/// `jelly use`, then this machine's. A saved file that cannot be read fails the
+/// command rather than falling back to a daemon here, except for `jelly use`,
+/// which can replace it, and `serve`, which talks to no daemon.
+fn choose_daemon(cli: &mut Cli, source: Option<clap::parser::ValueSource>) -> Result<(), String> {
+    use clap::parser::ValueSource;
+    cli.url_from = match source {
+        Some(ValueSource::CommandLine) => address::From::Flag,
+        Some(ValueSource::EnvVariable) => address::From::Env,
+        _ => match address::read(&default_home()?) {
+            Ok(Some(saved)) => {
+                cli.url = saved;
+                address::From::Saved
+            }
+            Ok(None) => address::From::Default,
+            Err(_) if matches!(cli.cmd, Cmd::Use { .. } | Cmd::Serve { .. }) => address::From::Default,
+            Err(e) => return Err(e),
+        },
+    };
+    let _ = address::IN_USE.set((cli.url.clone(), cli.url_from));
+    Ok(())
+}
+
 fn daemon_command() -> Result<std::process::Command, String> {
     let mut command = std::process::Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
     command.arg("serve");
@@ -132,7 +160,7 @@ fn run(cli: Cli) -> Result<(), CommandError> {
 }
 
 fn run_with_start(mut cli: Cli, start: impl FnOnce(&str, bool) -> Result<(), String>) -> Result<(), CommandError> {
-    if !matches!(cli.cmd, Cmd::Serve { .. } | Cmd::Recipes { .. } | Cmd::Relay { .. } | Cmd::Takedown { .. } | Cmd::Setup { .. } | Cmd::Update | Cmd::Doctor | Cmd::PlanApproved) && startup::is_default_endpoint(&cli.url) {
+    if !matches!(cli.cmd, Cmd::Serve { .. } | Cmd::Recipes { .. } | Cmd::Relay { .. } | Cmd::Takedown { .. } | Cmd::Setup { .. } | Cmd::Update | Cmd::Doctor | Cmd::PlanApproved | Cmd::Use { .. }) && startup::is_default_endpoint(&cli.url) {
         cli.url = startup::DEFAULT_URL.into();
         let quiet = matches!(cli.cmd, Cmd::Hear { hook: true, .. });
         if let Err(e) = start(&cli.url, quiet) {
@@ -143,7 +171,7 @@ fn run_with_start(mut cli: Cli, start: impl FnOnce(&str, bool) -> Result<(), Str
     let by = cli.by.clone().unwrap_or_else(|| "agent".into());
     let json = cli.json;
     if json && matches!(cli.cmd, Cmd::Serve { .. } | Cmd::Recipes { .. } | Cmd::Setup { .. } | Cmd::Update | Cmd::Open { .. } | Cmd::Pull { .. } | Cmd::Dev { .. }
-        | Cmd::Design { .. } | Cmd::Asset { .. } | Cmd::Pr { .. } | Cmd::Share { .. } | Cmd::Unshare { .. } | Cmd::Relay { .. } | Cmd::Takedown { .. } | Cmd::Trust { .. } | Cmd::Hear { wait: false, .. }) {
+        | Cmd::Design { .. } | Cmd::Asset { .. } | Cmd::Pr { .. } | Cmd::Share { .. } | Cmd::Unshare { .. } | Cmd::Relay { .. } | Cmd::Takedown { .. } | Cmd::Trust { .. } | Cmd::Use { .. } | Cmd::Hear { wait: false, .. }) {
         return Err("this command has no --json output".into());
     }
     // A change prints the daemon's event as it is, or one line about it.
@@ -347,7 +375,7 @@ fn run_with_start(mut cli: Cli, start: impl FnOnce(&str, bool) -> Result<(), Str
         }
         Cmd::Doctor => {
             let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).ok_or("could not find your home directory")?;
-            let checks = doctor::run(Path::new(&home), &cli.url);
+            let checks = doctor::run(Path::new(&home), &cli.url, cli.url_from);
             if json {
                 print(serde_json::to_value(&checks).map_err(|e| e.to_string())?)?;
             } else {
@@ -912,7 +940,43 @@ fn run_with_start(mut cli: Cli, start: impl FnOnce(&str, bool) -> Result<(), Str
             };
             match trusted {
                 None => output(format_args!("jelly answers on this machine only\n"))?,
-                Some(t) => output(format_args!("jelly trusts {t}\nThe daemon answers requests that come by that address, with no login of its own: whoever your proxy lets in can use every jelly.\nServe the address with a proxy on this machine (`tailscale serve --bg PORT`), and set JELLY_URL={t} on the other machines.\n"))?,
+                Some(t) => output(format_args!("jelly trusts {t}\nThe daemon answers requests that come by that address, with no login of its own: whoever your proxy lets in can use every jelly.\nServe the address with a proxy on this machine (`tailscale serve --bg PORT`), and run `jelly use {t}` on the other machines.\n"))?,
+            }
+            Ok(())
+        }
+        Cmd::Use { address } => {
+            let home = default_home()?;
+            let wins = match cli.url_from {
+                address::From::Flag | address::From::Env => Some(cli.url.as_str()),
+                _ => None,
+            };
+            let note = |saved: &str| match wins {
+                Some(url) if url != saved => format!("Where --url or JELLY_URL is set, it still wins: this command used {url}.\n"),
+                _ => String::new(),
+            };
+            match address.as_deref() {
+                None => {
+                    if cli.url_from == address::From::Default {
+                        address::read(&home)?;
+                    }
+                    output(format_args!("{} ({})\n", cli.url, cli.url_from.describe()))?
+                }
+                Some("") => {
+                    address::set(&home, "")?;
+                    output(format_args!("jelly uses the daemon on this machine, {}, and starts it when it is not running\n{}", startup::DEFAULT_URL, note(startup::DEFAULT_URL)))?
+                }
+                Some(given) => {
+                    let (origin, _) = trust::origin(given)?;
+                    let version = ureq::get(&format!("{origin}/api/version"))
+                        .timeout(std::time::Duration::from_secs(5))
+                        .call()
+                        .ok()
+                        .and_then(|r| r.into_json::<Value>().ok())
+                        .and_then(|v| v["version"].as_str().map(String::from))
+                        .ok_or_else(|| format!("no jelly daemon answers at {origin}, so it is not saved. On that machine, `jelly trust {origin}` and a proxy that serves it, such as `tailscale serve --bg 7878`"))?;
+                    address::set(&home, &origin)?;
+                    output(format_args!("jelly uses {origin} (jelly {version} there) for every command on this machine, and starts no daemon here\n{}", note(&origin)))?
+                }
             }
             Ok(())
         }
@@ -1421,7 +1485,10 @@ fn describe(e: ureq::Error) -> String {
             .ok()
             .and_then(|v| v.get("error").and_then(Value::as_str).map(String::from))
             .unwrap_or_else(|| "request failed".into()),
-        ureq::Error::Transport(t) => format!("cannot reach the selected daemon ({t}); check --url / JELLY_URL and the server"),
+        ureq::Error::Transport(t) => match address::IN_USE.get() {
+            Some((url, address::From::Saved)) => format!("cannot reach the daemon at {url}, saved with `jelly use` ({t}). jelly starts no daemon on this machine while an address is saved: start it on that machine, or run `jelly use \"\"` to use one here"),
+            _ => format!("cannot reach the selected daemon ({t}); check --url / JELLY_URL and the server"),
+        },
     }
 }
 

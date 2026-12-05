@@ -145,6 +145,8 @@ authentication: anything that can reach the port can run verbs. It refuses
 requests from other websites. To use it from another machine or a phone, name
 one address with `jelly trust ADDRESS` and put a proxy that serves it in front
 of the daemon, such as `tailscale serve`: the proxy is then the only login.
+On each other machine, `jelly use ADDRESS` points every jelly command there at
+that daemon, and jelly then never starts one on that machine.
 A jelly's view is not another website: the daemon
 serves it on the same origin as its API, so the view, and every script it loads
 (from a CDN too), can use the whole API: read every project's jellies and
