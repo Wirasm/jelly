@@ -1208,10 +1208,13 @@
   });
   subs.push(() => setTimeout(drawMarkers, 0));
   btn.onclick = (e) => { e.stopPropagation(); setMode(!commenting); };
+  // The element a key was typed into. A field in jelly's stack of questions is in
+  // a shadow root, where e.target is the stack itself.
+  const keyTarget = (e) => e.composedPath()[0] ?? e.target;
   // Esc that ends comment mode is spent: the view never sees it, so it does not also
   // close what the person was commenting on. Window capture runs before any view listener.
   addEventListener("keydown", (e) => {
-    if (e.key !== "Escape" || !commenting || e.target.closest?.(".jf-pop")) return;
+    if (e.key !== "Escape" || !commenting || keyTarget(e).closest?.(".jf-pop")) return;
     e.stopPropagation();
     setMode(false);
   }, true);
@@ -1229,8 +1232,9 @@
     }
     const comment = share && btn.isConnected && (e.key === "c" || e.key === "C");
     if (!(embedded || comment) || e.metaKey || e.ctrlKey || e.altKey || e.isComposing || pop?.isConnected) return;
-    if (e.target.closest?.(".jf-pop, input, textarea, select") || e.target.isContentEditable) return;
-    if (e.key === "Enter" && e.target.closest?.("button, a[href], summary")) return;
+    const target = keyTarget(e);
+    if (target.closest?.(".jf-pop, input, textarea, select") || target.isContentEditable) return;
+    if (e.key === "Enter" && target.closest?.("button, a[href], summary")) return;
     setTimeout(() => {
       if (e.defaultPrevented) return;
       if (embedded) parent.postMessage({ type: "jelly:key", name: boot.name, key: e.key }, location.origin);
