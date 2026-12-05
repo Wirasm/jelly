@@ -129,7 +129,7 @@
 
   /* the ··· menu, the hover preview, the undo */
   #menu { position: fixed; z-index: 30; min-width: 200px; max-height: 70vh; overflow-y: auto; padding: 5px; border-radius: 11px; background: var(--card); border: 1px solid var(--line-2); box-shadow: 0 18px 40px -18px var(--shadow); }
-  #menu[hidden], #peek[hidden], #toast[hidden] { display: none; }
+  #menu[hidden], #peek[hidden], #toast[hidden], #say[hidden] { display: none; }
   #menu button { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 7px 10px; border-radius: 7px; cursor: pointer; }
   #menu button:hover, #menu button:focus-visible { background: var(--page); outline: none; }
   #menu .mh { font: 11px ui-monospace, monospace; color: var(--muted); padding: 5px 10px 6px; border-bottom: 1px solid var(--line); margin-bottom: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 280px; }
@@ -140,7 +140,10 @@
   #peek iframe { width: 1280px; height: 800px; border: 0; transform: scale(.3); transform-origin: 0 0; }
   #peek img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
   #peek .cap { display: flex; justify-content: space-between; gap: 8px; margin-top: 8px; font: 11px ui-monospace, monospace; color: var(--muted); }
-  #toast { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); z-index: 40; display: flex; gap: 14px; align-items: center; background: var(--ink); color: var(--page); border-radius: 12px; padding: 9px 10px 11px 16px; box-shadow: 0 18px 44px -16px var(--shadow); overflow: hidden; max-width: calc(100vw - 32px); }
+  #notes { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); z-index: 40; display: flex; flex-direction: column; align-items: center; gap: 8px; max-width: calc(100vw - 32px); }
+  #toast, #say { position: relative; display: flex; gap: 14px; align-items: center; background: var(--ink); color: var(--page); border-radius: 12px; padding: 9px 10px 11px 16px; box-shadow: 0 18px 44px -16px var(--shadow); overflow: hidden; max-width: 100%; }
+  #say { padding-right: 16px; overflow-wrap: anywhere; cursor: default; }
+  .top input.me { cursor: text; width: 180px; color: var(--bar-ink); }
   #toast button { font-weight: 600; border: 0; border-radius: 8px; padding: 4px 12px; background: var(--page); color: var(--ink); cursor: pointer; }
   #toast i { position: absolute; left: 0; bottom: 0; height: 3px; width: 100%; background: var(--brand); transform-origin: left; animation: drain 10s linear forwards; }
   @keyframes drain { to { transform: scaleX(0); } }
@@ -249,7 +252,7 @@
 </section>
 <div id="menu" role="menu" aria-label="More for this jelly" hidden></div>
 <div id="peek" aria-hidden="true" hidden></div>
-<div id="toast" role="status" hidden></div>
+<div id="notes"><div id="say" role="alert" hidden></div><div id="toast" role="status" hidden></div></div>
 <script>
   // The jelly page: every jelly as one line, under its project. What waits on
   // the person is first, then what is shared and what is about to be archived.
@@ -543,7 +546,7 @@
     return `${j.name}${about ? ` · ${about}` : ""}\n${state.filter(Boolean).join(" · ")}`;
   }
   async function copyText(text, button) {
-    try { await navigator.clipboard.writeText(text); } catch { prompt("Copy this:", text); return; }
+    try { await navigator.clipboard.writeText(text); } catch { say(`Could not copy. Select it here: ${text}`, 30000); return; }
     button.classList.add("ok");
     if (!button.querySelector("span")) button.insertAdjacentHTML("beforeend", "<span>Copied</span>");
     setTimeout(() => { button.classList.remove("ok"); button.querySelector("span")?.remove(); }, 1500);
@@ -676,9 +679,20 @@
 
   async function act(path, body, method = "POST") {
     const r = await fetch(path, { method, headers: { "content-type": "application/json" }, body: body && JSON.stringify({ ...body, by: jelly.person.by }) });
-    if (!r.ok) alert((await r.json().catch(() => ({}))).error || "That did not work.");
+    if (!r.ok) say((await r.json().catch(() => ({}))).error || "That did not work.");
     return r.ok;
   }
+  // The page never opens a browser dialog: a browser lets the person turn those
+  // off for the page, and then each one fails without a word. Messages show
+  // here, and a click puts one away.
+  let sayTimer = 0;
+  function say(text, ms = 8000) {
+    $("say").textContent = text;
+    $("say").hidden = false;
+    clearTimeout(sayTimer);
+    sayTimer = setTimeout(() => { $("say").hidden = true; }, ms);
+  }
+  $("say").addEventListener("click", () => { if (!getSelection().toString()) $("say").hidden = true; });
   const keep = (name) => { const j = byName(name); if (!j) return; return j.archived ? act(`/api/jellies/${enc(name)}/restore`, {}) : act(`/api/jellies/${enc(name)}/keep`, { kept: !j.kept }); };
 
   // Remove takes the jelly off the list at once and deletes it ten seconds
@@ -687,11 +701,11 @@
   const removing = new Map(); // name -> the timer that deletes it
   const removeUrl = (name) => `/api/jellies/${enc(name)}?by=${enc(jelly.person.by)}`;
   function remove(name) {
-    if (shared(name)) return alert(`${name} is shared. Stop sharing it first.`);
+    if (shared(name)) return say(`${name} is shared. Stop sharing it first.`);
     for (const n of [...removing.keys()]) settle(n);
+    settleStop();
     removing.set(name, setTimeout(() => settle(name), 10000));
-    $("toast").innerHTML = `<span>Removed <b>${esc(tail(name))}</b></span><button id="unremove">Undo</button><i></i>`;
-    $("toast").hidden = false;
+    showToast(`Removed <b>${esc(tail(name))}</b>`);
     if (full === name) follow(); else render();
   }
   async function settle(name) {
@@ -712,8 +726,40 @@
     $("toast").hidden = true;
     render();
   }
-  $("toast").addEventListener("click", (e) => { if (e.target.id === "unremove") for (const name of [...removing.keys()]) unremove(name); });
-  addEventListener("pagehide", () => { for (const name of removing.keys()) fetch(removeUrl(name), { method: "DELETE", keepalive: true }); });
+  function showToast(html) {
+    $("toast").innerHTML = `<span>${html}</span><button id="untoast">Undo</button><i></i>`;
+    $("toast").hidden = false;
+  }
+  $("toast").addEventListener("click", (e) => { if (e.target.id === "untoast") { for (const name of [...removing.keys()]) unremove(name); unstop(); } });
+  addEventListener("pagehide", () => {
+    for (const name of removing.keys()) fetch(removeUrl(name), { method: "DELETE", keepalive: true });
+    if (stopping) fetch(stopping.url, { method: "DELETE", keepalive: true });
+  });
+
+  // Stopping a share waits in the same toast, ten seconds, with its own Undo.
+  let stopping = null; // { url, timer }
+  function stopShare(url, html) {
+    for (const n of [...removing.keys()]) settle(n);
+    settleStop();
+    stopping = { url, timer: setTimeout(settleStop, 10000) };
+    showToast(html);
+  }
+  async function settleStop() {
+    if (!stopping) return;
+    const { url, timer } = stopping;
+    stopping = null;
+    clearTimeout(timer);
+    $("toast").hidden = true;
+    const r = await fetch(url, { method: "DELETE" });
+    if (!r.ok) say((await r.json().catch(() => ({}))).error || "Could not stop it.");
+    loadShares();
+  }
+  function unstop() {
+    if (!stopping) return;
+    clearTimeout(stopping.timer);
+    stopping = null;
+    $("toast").hidden = true;
+  }
 
   // The ··· on a row: what is done on purpose, so one step further away than copy.
   let menuFor = null;
@@ -938,12 +984,9 @@
     if (b.dataset.shareWho) { const name = shares[b.dataset.shareWho].jelly; ui.share = ui.share === name ? null : name; return loadShares(); }
     const [i, k] = (b.dataset.stop ?? b.dataset.copylink ?? b.dataset.revoke).split(":"), s = shares[i], p = s.people[k];
     if (b.dataset.copylink) return copyText(s.links[p.who], b);
-    const what = p ? `Stop ${p.who || "the view-only link"} on ${s.jelly}? Their link stops working and their open page closes.`
-      : `Stop sharing ${s.jelly}? Every link stops working. The jelly stays here with its last state.`;
-    if (!confirm(what)) return;
-    const r = await fetch(`/api/jellies/${enc(s.jelly)}/share${p ? `?to=${enc(p.who)}` : ""}`, { method: "DELETE" });
-    if (!r.ok) alert((await r.json().catch(() => ({}))).error || "Could not stop it.");
-    loadShares();
+    stopShare(`/api/jellies/${enc(s.jelly)}/share${p ? `?to=${enc(p.who)}` : ""}`,
+      p ? `Stopping <b>${esc(p.who || "the view-only link")}</b> on ${esc(tail(s.jelly))}: their link stops working`
+        : `Stopping sharing <b>${esc(tail(s.jelly))}</b>: every link stops working`);
   }
   // What is shared, and who is here, change without any event reaching this page, so ask again now and then.
   setInterval(loadShares, 20000);
@@ -985,18 +1028,35 @@
     }
     if (!e.target.closest("[data-update]")) return;
     const r = await fetch("/api/update", { method: "POST" });
-    if (!r.ok) return alert((await r.json()).error);
+    if (!r.ok) return say((await r.json().catch(() => ({}))).error || "The update did not start.");
     checkRelease();
   });
   checkRelease();
   // Unnamed, everything this browser does is "person", as it always was.
   const drawMe = () => { $("me").textContent = jelly.person.name ? `You: ${jelly.person.name}` : "Set your name"; };
+  // The name is typed in place of the button: Enter or leaving the field keeps it, Esc does not.
   $("me").onclick = () => {
-    const name = prompt("Your name, so others on these jellies can tell what you did. Leave it empty to stay unnamed.", jelly.person.name);
-    if (name === null) return;
-    jelly.person.name = name;
-    drawMe();
-    render();
+    const me = $("me"), field = document.createElement("input");
+    field.className = "me";
+    field.value = jelly.person.name || "";
+    field.placeholder = "Your name, or empty";
+    field.setAttribute("aria-label", "Your name, so others on these jellies can tell what you did. Leave it empty to stay unnamed.");
+    let open = true;
+    const done = (keep) => {
+      if (!open) return; // taking the field out blurs it, which calls done again
+      open = false;
+      field.replaceWith(me);
+      if (keep && field.value !== (jelly.person.name || "")) { jelly.person.name = field.value; render(); }
+      drawMe();
+    };
+    field.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") done(true);
+      if (e.key === "Escape") { e.stopPropagation(); done(false); }
+    });
+    field.addEventListener("blur", () => done(true));
+    me.replaceWith(field);
+    field.focus();
+    field.select();
   };
   drawMe();
   $("live").classList.add("live");
