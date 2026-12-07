@@ -210,6 +210,10 @@ async fn browse(bin: &str, url: &str, width: u32, height: u32, png: Option<Shot<
     static RENDERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = RENDERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let profile = std::env::temp_dir().join(format!("jelly-chrome-{}-{n}", std::process::id()));
+    // A restart keeps the daemon's process id and starts the count again, so a
+    // folder an earlier render could not remove may have this name. Its port
+    // file names a browser that is gone, and `drive` would try to reach that one.
+    let _ = tokio::fs::remove_dir_all(&profile).await;
     let mut cmd = tokio::process::Command::new(bin);
     // WebGL views get the machine's GPU, or SwiftShader, Chrome's software GPU,
     // where there is none. Forcing SwiftShader (`--use-angle=swiftshader`) holds
