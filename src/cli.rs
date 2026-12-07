@@ -406,6 +406,29 @@ pub enum Cmd {
         #[arg(long, requires = "name", conflicts_with = "to")]
         rm: bool,
     },
+    /// Capture a page of the running product, to build a mock from the real
+    /// screen. Writes two files into DIR: NAME.png, the whole page as the
+    /// person sees it, and NAME.html, the same page as one file with its styles
+    /// inline and nothing that runs. Change the HTML and use it as a preview or
+    /// an exhibit, or add either to a jelly with `jelly asset`.
+    ///
+    /// The page is loaded by a fresh browser with no login, on this machine.
+    /// Pictures and fonts stay at their addresses, so they show while the
+    /// product is running.
+    Capture {
+        /// The page's address, http or https.
+        #[arg(value_name = "ADDRESS")]
+        page: String,
+        /// The folder to write into; it is made if missing.
+        #[arg(long, value_name = "DIR")]
+        out: PathBuf,
+        /// The files' name. Defaults to one made from the address.
+        #[arg(long)]
+        name: Option<String>,
+        /// The window's width, 500 or more.
+        #[arg(long, default_value_t = 1280)]
+        width: u32,
+    },
     /// Add files (images, video, models, data) next to a jelly. A view refers
     /// to them as `assets/<file>`. They stay out of state and undo.
     Asset {

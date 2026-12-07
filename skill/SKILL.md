@@ -18,6 +18,17 @@ component code first. jelly has no component library on purpose; what it gives
 you is frames, such as the `compare` recipe, that hold your screens and make
 them easy to walk through and act on.
 
+When the product is running, start a mock from its real screen:
+
+```bash
+jelly capture http://localhost:3000/settings --out /tmp/shots --name settings   # settings.png, and settings.html: the page as one file, styles inline, nothing that runs
+```
+
+Read the png to see what is there. Change the HTML to show your proposal and
+use it as a preview, an exhibit or a screen in `compare`, so the person judges
+the change on the screen they know. The page is loaded with no login, and its
+pictures and fonts stay at the product's addresses.
+
 **What is jelly's looks like jelly.** jelly has one stylesheet for its own
 parts: the Comment and Send buttons, the pins, the stack of questions, the jelly
 page, and the frames and tools in the recipes. Raspberry and the blob are

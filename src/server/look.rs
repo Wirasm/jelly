@@ -183,6 +183,26 @@ pub(super) async fn browser_slot() -> Result<std::fs::File, String> {
 }
 
 pub(super) async fn run_browser_at(bin: &str, url: &str, width: u32, height: u32, png: Option<Shot<'_>>, dark: bool, limit: std::time::Duration) -> Result<(), String> {
+    browse(bin, url, width, height, png, dark, limit, None).await.map(|_| ())
+}
+
+/// The script `jelly capture` runs in a loaded page: it answers with the page as one HTML file that runs nothing.
+const CAPTURE: &str = include_str!("../../assets/capture.js");
+
+/// `jelly capture`: loads `url` as a person's browser would, writes a screenshot
+/// of the whole page to `png` and answers with the page as one HTML file.
+pub(crate) async fn capture(url: &str, width: u32, png: &std::path::Path) -> Result<String, String> {
+    let bin = chrome().ok_or("no Chrome, Chromium, Edge or Brave found; set JELLY_CHROME to a browser binary")?;
+    // The root element is the whole page, however tall.
+    let shot = Shot { path: png, at: Some("html") };
+    browse(&bin, url, width, 900, Some(shot), false, RENDER_LIMIT, Some(CAPTURE)).await?
+        .ok_or_else(|| "the browser gave no page back".to_string())
+}
+
+/// Runs headless Chrome on `url`. With `ask`, a script, it answers with the
+/// text that script gives once the page has loaded and any screenshot is taken.
+#[allow(clippy::too_many_arguments)]
+async fn browse(bin: &str, url: &str, width: u32, height: u32, png: Option<Shot<'_>>, dark: bool, limit: std::time::Duration, ask: Option<&str>) -> Result<Option<String>, String> {
     // The render's own time limit starts once it has a browser slot.
     let _slot = browser_slot().await?;
     // Chrome refuses a profile another Chrome is using (exit 21), so each render
@@ -214,7 +234,7 @@ pub(super) async fn run_browser_at(bin: &str, url: &str, width: u32, height: u32
         .kill_on_drop(true);
     let result = match cmd.spawn() {
         Ok(mut child) => {
-            let result = tokio::time::timeout(limit, drive(&mut child, &profile, url, png)).await
+            let result = tokio::time::timeout(limit, drive(&mut child, &profile, url, png, ask)).await
                 .unwrap_or_else(|_| Err(format!("the browser took longer than {} s", limit.as_secs())));
             let _ = child.kill().await;
             result
@@ -244,7 +264,7 @@ const STEP_MS: u64 = 500;
 /// stops while requests are pending, so the page gets its data before its
 /// timers run out. A request that never ends would stop it for good, so after
 /// `NETWORK_WAIT` the clock runs at about real speed whatever the network does.
-async fn drive(child: &mut tokio::process::Child, profile: &std::path::Path, url: &str, png: Option<Shot<'_>>) -> Result<(), String> {
+async fn drive(child: &mut tokio::process::Child, profile: &std::path::Path, url: &str, png: Option<Shot<'_>>, ask: Option<&str>) -> Result<Option<String>, String> {
     // The file holds the port, then the browser's socket path.
     let socket = loop {
         if let Ok(Some(status)) = child.try_wait() {
@@ -300,9 +320,10 @@ async fn drive(child: &mut tokio::process::Child, profile: &std::path::Path, url
                     _ => format!("nothing on the page matches {selector}; the outline below names what is there"),
                 });
             };
-            // A little of what is around it, so its edges are seen.
+            // A little of what is around it, so its edges are seen, but nothing past the page.
             let (x0, y0) = ((x - PART_PAD).max(0.0), (y - PART_PAD).max(0.0));
-            params["clip"] = json!({ "x": x0, "y": y0, "width": x + w + PART_PAD - x0, "height": y + h + PART_PAD - y0, "scale": 1 });
+            let (x1, y1) = ((x + w + PART_PAD).min(side("W").unwrap_or(f64::MAX)), (y + h + PART_PAD).min(side("H").unwrap_or(f64::MAX)));
+            params["clip"] = json!({ "x": x0, "y": y0, "width": x1 - x0, "height": y1 - y0, "scale": 1 });
             params["captureBeyondViewport"] = json!(true);
         }
         let shot = cdp.call("Page.captureScreenshot", params).await?;
@@ -310,7 +331,14 @@ async fn drive(child: &mut tokio::process::Child, profile: &std::path::Path, url
             .map_err(|e| format!("unreadable screenshot from the browser: {e}"))?;
         tokio::fs::write(p, bytes).await.map_err(|e| format!("could not write {}: {e}", p.display()))?;
     }
-    Ok(())
+    let Some(script) = ask else { return Ok(None) };
+    // The script may fetch, and a stopped clock would hold its answers back.
+    cdp.call("Emulation.setVirtualTimePolicy", json!({ "policy": "advance" })).await?;
+    let said = cdp.call("Runtime.evaluate", json!({ "expression": script, "awaitPromise": true, "returnByValue": true })).await?;
+    if let Some(e) = said.get("exceptionDetails") {
+        return Err(format!("the page could not be read: {}", e["exception"]["description"].as_str().or(e["text"].as_str()).unwrap_or("its script failed")));
+    }
+    Ok(said["result"]["value"].as_str().map(String::from))
 }
 
 const BUDGET_SPENT: &str = "Emulation.virtualTimeBudgetExpired";
@@ -348,7 +376,8 @@ fn part_rect(selector: &str) -> String {
   if (!part) return JSON.stringify("none");
   const r = part.getBoundingClientRect();
   if (!r.width || !r.height) return JSON.stringify("empty");
-  return JSON.stringify({{ x: (r.left + win.scrollX) * k + box.left + (frame ? scrollX : 0), y: (r.top + win.scrollY) * k + box.top + (frame ? scrollY : 0), w: r.width * k, h: r.height * k }});
+  return JSON.stringify({{ x: (r.left + win.scrollX) * k + box.left + (frame ? scrollX : 0), y: (r.top + win.scrollY) * k + box.top + (frame ? scrollY : 0), w: r.width * k, h: r.height * k,
+    W: document.documentElement.scrollWidth, H: document.documentElement.scrollHeight }});
 }})()"#, selector = serde_json::to_string(selector).expect("a string serializes"))
 }
 
