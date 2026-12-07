@@ -24,11 +24,13 @@ page, and the frames and tools in the recipes. Raspberry and the blob are
 jelly's, so a person can tell jelly's part from the jellyware at a glance. Use
 it only for what is jelly's:
 
-- A tool you make that is not the person's product (a plan, a review, a board):
-  write `<html class="jy">` and use the tokens, `var(--jy-page)`,
-  `var(--jy-card)`, `var(--jy-ink)`, `var(--jy-muted)`, `var(--jy-line)`,
-  `var(--jy-brand-text)`, `var(--jy-good)`, `var(--jy-warn)`, `var(--jy-bad)`.
-  They follow light and dark by themselves.
+- A page you make that is not the person's product (a plan, a report, a board)
+  has a look of its own: see "What a good jelly is". Raspberry and the blob
+  stay jelly's. When you want jelly's own neutral page, write
+  `<html class="jy">` and use the tokens, `var(--jy-page)`, `var(--jy-card)`,
+  `var(--jy-ink)`, `var(--jy-muted)`, `var(--jy-line)`, `var(--jy-good)`,
+  `var(--jy-warn)`, `var(--jy-bad)`; they follow light and dark by themselves.
+  That is a choice, not the default.
 - A frame around the person's product: put it in a shadow root with
   `<style>${jelly.css}</style>` and build it from `jy-bar`, `jy-chip`,
   `jy-btn`, `jy-action` (the one thing to press), `jy-tag`, `jy-dot` and
@@ -54,6 +56,34 @@ check, each failing line with the command that fixes it. `jelly update` installs
 the latest release and writes this skill again. Read it again afterwards, and
 whenever `jelly hear` says your skill is behind: commands and `window.jelly`
 may have changed.
+
+## What a good jelly is
+
+A jelly is read before it is used. Before you write a view, write one sentence:
+what the person should know or decide after five seconds with it. If you cannot
+write it, you are not ready to draw.
+
+- **Lead with that sentence.** The answer, the outcome or the decision you need
+  is the first thing on the page, in words, and the largest. A title names the
+  page ("Contributor leaderboard"); a lead says what is true ("Two maintainers
+  merge 90% of the pull requests").
+- **Three levels, no more.** The answer. The evidence for it: a few numbers, one
+  chart, one diagram. The detail: tables, logs, the long list, below or folded.
+  At each level one thing is plainly first.
+- **What needs the person sits beside the answer.** An ask or a pick goes where
+  they read first, never at the end of the page.
+- **Show where a picture is shorter.** A diagram for structure, a chart for a
+  trend, a mock for a screen. A table is detail, not an opening.
+- **Give it a look, on purpose.** The project's design when the jelly is about
+  the project (`jelly design`). Otherwise choose: a typeface, a type scale with
+  clear steps (the lead at least twice the body size), one accent, room around
+  the first thing. A page of equal cards in muted grey is what you get by not
+  choosing.
+- **Clear before impressive.** A handsome page that hides the answer fails the
+  same way as a plain one.
+
+Then read it as the person will: `jelly look`, open the png, and say what you
+take from it at a glance. If that is not your sentence, change the page.
 
 ## Make a jelly
 
