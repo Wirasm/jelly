@@ -103,6 +103,36 @@ fn update_installs_with_npm_writes_the_skill_and_restarts_the_daemon() {
     assert_ne!(after.expect("the daemon is back")["started_ms"], before["started_ms"]);
 }
 
+/// A release whose binary for this machine is not on npm yet is waited for:
+/// npm is not run, and the jelly that was there still is.
+#[test]
+fn update_waits_for_a_release_that_is_still_being_published() {
+    let mut install = NpmInstall::new();
+    install.registry = common::registry_without_binaries("99.0.0");
+    let out = install.jelly().args(["update"]).env("JELLY_URL", "http://127.0.0.1:9").output().unwrap();
+    let said = text(&out);
+    assert!(!out.status.success() && said.contains("still being published") && said.contains("jelly-test"), "{said}");
+    assert!(!install.at("npm-ran").exists(), "npm must not run");
+    assert_eq!(text(&install.jelly().arg("--version").output().unwrap()).trim(), format!("jelly {VERSION}"));
+}
+
+/// A release that arrives without a binary that starts is undone: the release
+/// that was there is installed again, and the person is told.
+#[test]
+fn update_puts_this_release_back_when_the_new_one_does_not_start() {
+    let install = NpmInstall::new();
+    std::fs::copy(&install.exe, install.at("kept")).unwrap();
+    // npm takes the binary away for the latest release, and brings it back for any named one.
+    script(&install.npm, &format!("#!/bin/sh\necho \"$@\" >> {ran}\ncase \"$3\" in jellyware@latest) rm -f {exe};; *) cp {kept} {exe};; esac\n",
+        ran = install.at("npm-ran").display(), exe = install.exe.display(), kept = install.at("kept").display()));
+    let out = install.jelly().args(["update"]).env("JELLY_URL", "http://127.0.0.1:9").output().unwrap();
+    let said = text(&out);
+    let this = VERSION.split('+').next().unwrap();
+    assert!(!out.status.success() && said.contains("was put back"), "{said}");
+    assert_eq!(std::fs::read_to_string(install.at("npm-ran")).unwrap(), format!("install -g jellyware@latest\ninstall -g jellyware@{this}\n"));
+    assert_eq!(text(&install.jelly().arg("--version").output().unwrap()).trim(), format!("jelly {VERSION}"));
+}
+
 /// The jelly page's "Update now": the daemon says why an update failed, and
 /// after one that worked it starts again, which the page sees as a new start time.
 #[test]

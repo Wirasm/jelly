@@ -12,12 +12,17 @@ use std::time::Duration;
 pub const VERSION: &str = env!("JELLY_VERSION");
 const REGISTRY: &str = "https://registry.npmjs.org/jellyware/latest";
 
+/// Where the latest release is asked for: npm, or the address `JELLY_UPDATE_URL` names.
+fn update_url() -> String {
+    std::env::var("JELLY_UPDATE_URL").unwrap_or_else(|_| REGISTRY.into())
+}
+
 /// The newest released version, from npm. `JELLY_UPDATE_URL` names another
 /// address to ask, or `off` to never ask.
 pub fn latest() -> Result<String, String> {
     #[derive(Deserialize)]
     struct Release { version: String }
-    let url = std::env::var("JELLY_UPDATE_URL").unwrap_or_else(|_| REGISTRY.into());
+    let url = update_url();
     if url == "off" {
         return Err("the check for a newer jelly is off (JELLY_UPDATE_URL=off)".into());
     }
@@ -69,9 +74,32 @@ pub fn source_commands() -> [String; 2] {
     }
 }
 
+/// The platform package an npm install's binary sits in: `jelly-darwin-arm64`.
+fn platform_package(exe: &Path) -> Option<String> {
+    let mut parts = exe.components().map(|c| c.as_os_str());
+    parts.find(|p| *p == "@getjellyware")?;
+    parts.next().map(|p| p.to_string_lossy().into_owned())
+}
+
+/// Says no while `latest` is out but its binary for this machine is not. A
+/// release is several packages, and npm shows them minutes apart: installed in
+/// between, jelly arrives without its binary and no command runs.
+fn binary_is_out(exe: &Path, latest: &str) -> Result<(), String> {
+    let url = update_url();
+    let (Some(registry), Some(package)) = (url.strip_suffix("/jellyware/latest"), platform_package(exe)) else { return Ok(()) };
+    match ureq::get(&format!("{registry}/@getjellyware/{package}/{latest}")).set("User-Agent", concat!("jelly/", env!("JELLY_VERSION"))).timeout(Duration::from_secs(10)).call() {
+        Err(ureq::Error::Status(404, _)) => Err(format!("jelly {latest} is still being published: its binary for this machine ({package}) is not on npm yet. Nothing was changed. Run `jelly update` again in a few minutes")),
+        // Anything else npm will say better itself.
+        _ => Ok(()),
+    }
+}
+
 /// Installs the latest release over the npm install `exe` belongs to, then has
 /// the new binary write every agent's skill again. Returns what `setup` said.
+/// It never leaves a jelly that does not run: it waits for a release that is
+/// still being published, and puts this release back if the new one will not start.
 pub fn apply(exe: &Path, latest: &str) -> Result<String, String> {
+    binary_is_out(exe, latest)?;
     // JELLY_NPM names another binary, as JELLY_CHROME does for the browser.
     // Windows has npm only as npm.cmd, and `Command` looks for a bare name as
     // name.exe alone.
@@ -86,9 +114,22 @@ pub fn apply(exe: &Path, latest: &str) -> Result<String, String> {
     // npm can install into another place than this jelly came from (a second
     // Node version), and then nothing here changed.
     let now = run(Command::new(exe).arg("--version")).map(|out| text(&out.stdout)).unwrap_or_default();
+    if now.is_empty() {
+        // The new release came without a binary that starts here. This one still
+        // runs in memory, so put it back on disk before anything else needs it.
+        let this = VERSION.split('+').next().unwrap_or(VERSION);
+        let back = format!("jellyware@{this}");
+        let restored = run(Command::new(&npm).args(["install", "-g", &back])).is_ok_and(|out| out.status.success())
+            && run(Command::new(exe).arg("--version")).is_ok_and(|out| out.status.success());
+        return Err(if restored {
+            format!("jelly {latest} was installed but does not start on this machine, so jelly {this} was put back. Run `jelly update` again in a few minutes; if it keeps failing, report it")
+        } else {
+            format!("jelly {latest} was installed but does not start on this machine, and putting jelly {this} back failed. Run `{npm} install -g {back}`")
+        });
+    }
     if now != format!("jelly {latest}") {
         return Err(format!("`{npm} install -g jellyware@latest` ran, but {} is still {}: that npm installs somewhere else. Run the npm that installed this jelly",
-            exe.display(), if now.is_empty() { "not running" } else { &now }));
+            exe.display(), now));
     }
     let setup = run(Command::new(exe).arg("setup")).map_err(|e| format!("could not run {} setup: {e}", exe.display()))?;
     // No agent to set up is said, and is no reason to fail the update.
@@ -184,6 +225,12 @@ mod tests {
         for (latest, current) in [("0.1.1", "0.1.1"), ("0.1.0", "0.1.1"), ("0.2.0-beta.1", "0.1.1"), ("", "0.1.1"), ("0.1.4", "0.1.4+3")] {
             assert!(!newer(latest, current), "{latest} over {current}");
         }
+    }
+
+    #[test]
+    fn the_platform_package_is_the_folder_the_binary_sits_in() {
+        assert_eq!(platform_package(Path::new("/opt/node/lib/node_modules/jellyware/node_modules/@getjellyware/jelly-darwin-arm64/bin/jelly")).as_deref(), Some("jelly-darwin-arm64"));
+        assert_eq!(platform_package(Path::new("/home/me/.cargo/bin/jelly")), None);
     }
 
     #[test]
