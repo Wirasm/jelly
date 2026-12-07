@@ -198,6 +198,16 @@ pub fn unassigned_listener() -> TcpListener {
 /// A stand-in for the npm registry, for `JELLY_UPDATE_URL`: every request is
 /// answered with `version` as the latest release.
 pub fn registry(version: &str) -> String {
+    registry_with(version, true)
+}
+
+/// The registry in the minutes after a release: `version` is the latest
+/// jellyware, and its platform packages (`@getjellyware/…`) are not there yet.
+pub fn registry_without_binaries(version: &str) -> String {
+    registry_with(version, false)
+}
+
+fn registry_with(version: &str, binaries: bool) -> String {
     use std::io::Write;
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/jellyware/latest", listener.local_addr().unwrap());
@@ -205,8 +215,13 @@ pub fn registry(version: &str) -> String {
     thread::spawn(move || {
         for mut stream in listener.incoming().flatten() {
             let mut request = [0u8; 2048];
-            let _ = stream.read(&mut request);
-            let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            let n = stream.read(&mut request).unwrap_or(0);
+            let path = String::from_utf8_lossy(&request[..n]).split_whitespace().nth(1).unwrap_or_default().to_string();
+            if !binaries && path.contains("@getjellyware") {
+                let _ = write!(stream, "HTTP/1.1 404 Not Found\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}");
+            } else {
+                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            }
         }
     });
     url

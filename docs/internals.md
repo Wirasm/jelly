@@ -65,6 +65,13 @@ to run in the checkout. `JELLY_NPM` names another npm binary.
 `.cargo/config.toml` sets `JELLY_UPDATE_URL=off` for `cargo test` and `cargo
 run`, so tests never ask npm; `tests/update.rs` points it at a local stub.
 
+An update never leaves a jelly that does not run (`update::apply`). A release is
+several npm packages, and the registry shows them minutes apart, so before it
+runs npm the update asks for the platform package of the new version and stops,
+changing nothing, while that answers 404. If the new release still does not
+start once installed, the release that was running is installed again by its
+version and the error says so.
+
 `POST /api/restart` replaces the daemon process with the binary now at its
 path, with the same arguments (Unix only; a `--temp` daemon comes back with a
 new home and port). `started_ms` changes with every start: `jelly update` waits
