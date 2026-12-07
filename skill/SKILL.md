@@ -159,6 +159,7 @@ with nothing left to close, closes the full view.
 jelly look plan                     # desktop + phone, light + dark: outline, problems, one side-by-side png
 jelly try plan --click "#add" --type "#title=Tea" --press "#title=Enter"   # use it; nothing is saved
 jelly look plan --compare v12       # what your change did since v12; --save NAME keeps a version longer
+jelly look plan --at "#chart"       # the close look: a png of that part alone at full size, wherever it is on the page
 jelly look plan --text              # one width, no screenshot; --width 390 for one width with a png
 jelly look plan --poster            # save a screenshot as the jelly page's thumbnail
 jelly show plan                    # only when they ask to see it: opens it full size on every jelly page they have open
@@ -173,7 +174,11 @@ them as a notification: say the jelly's name in your reply and let them open it.
 `jelly show` with no name closes the one that is open.
 
 Run `jelly look` before you focus a jelly or ask about it, read its png, and fix
-every `error` and `!` line. Problems come with a selector you can paste into
+every `error` and `!` line. A png of a long page reaches you scaled down, too
+small to judge type or a diagram by: look at the part you are judging with
+`--at`. The `reads` line says how many words and pictures the first screen and
+the whole page hold, and the smallest text: nothing to fix by itself, but a
+first screen of 300 words and no picture is rarely what you meant. Problems come with a selector you can paste into
 `try` and `--at`. A `failed` line means that part of the page was not checked
 (the browser did not finish): look again, and report it if it keeps failing.
 With `--json`, every one of these lines is in `problems`, so an empty

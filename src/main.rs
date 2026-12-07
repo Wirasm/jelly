@@ -697,16 +697,17 @@ fn run_with_start(mut cli: Cli, start: impl FnOnce(&str, bool) -> Result<(), Str
             };
             if json { print(done) } else { output(format_args!("{line}\n")) }
         }
-        Cmd::Look { name, text, width, full, problems, poster, compare, save } => {
+        Cmd::Look { name, text, width, full, at, problems, poster, compare, save } => {
             let mut q = vec![];
             if let Some(c) = &compare { q.push(format!("compare={}", encode(c))); }
             if let Some(s) = &save { q.push(format!("save={}", encode(s))); }
             // Without a width the daemon renders desktop and phone side by side;
             // these flags are about one render, so they pick one width.
-            let width = width.or((text || full || poster).then_some(1280));
+            let width = width.or((text || full || poster || at.is_some()).then_some(1280));
             if let Some(w) = width { q.push(format!("width={w}")); }
             if width.is_some() && compare.is_none() && !text { q.push("png=true".into()); }
             if full { q.push("full=true".into()); }
+            if let Some(a) = &at { q.push(format!("at={}", encode(a))); }
             if json { q.push("json=true".into()); }
             let url = api(&format!("/{}/look?{}", id(&name)?, q.join("&")));
             // A jelly that changes while it renders (a live log, a monitor) answers 409;
