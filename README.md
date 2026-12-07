@@ -120,6 +120,8 @@ show, ask, hear.
 jelly make plan --from ./scratch --about "One line: why this exists"   # view.html, verbs.js, state.json
 jelly recipes                              # starting points: review, plan, compare, triage, map, scope, timeline, monitor, quiz
 jelly look plan                            # desktop and phone: outline, problems, one png
+jelly look plan --at "#chart"              # a close look at one part, at full size
+jelly capture http://localhost:3000 --out /tmp/shots   # the running product's page as a png and one HTML file, to build a mock from
 jelly try plan --click "#add" --type "#title=Tea" --click "#save"     # use it; nothing is saved
 jelly show plan                           # when they ask to see it: opens it full size on their screen
 jelly ask plan "Which layout?" --option dense="Dense" --option roomy="Roomy" \
