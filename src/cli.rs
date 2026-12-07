@@ -238,6 +238,14 @@ pub enum Cmd {
     /// and `--poster` also render one width, with a screenshot of it. --json
     /// prints {jelly, version, summary, problems, png, outline}.
     ///
+    /// `--at "#chart"` is the close look: one width, and a png of that part
+    /// alone at full size. A whole page of several screens is shown to you
+    /// scaled down, so look at the part you are judging.
+    ///
+    /// The `reads` line says how much the page asks the person to read and how
+    /// much it shows, on the first screen and on the whole page, and its
+    /// smallest text.
+    ///
     /// `--compare v12` shows what changed since version 12 (or since a version
     /// kept with `--save NAME`): the outline lines added, removed or changed, the
     /// problems that are new or fixed, and one png with before and after side by
@@ -254,6 +262,10 @@ pub enum Cmd {
         /// One width; screenshot the whole page, not just the first screen.
         #[arg(long)]
         full: bool,
+        /// One width; the screenshot shows only the part this selector names, at
+        /// full size, wherever it is on the page.
+        #[arg(long, value_name = "SELECTOR", conflicts_with_all = ["text", "poster", "compare"])]
+        at: Option<String>,
         /// Print only what needs fixing: errors the page threw and `!` warnings.
         #[arg(long, conflicts_with = "json")]
         problems: bool,
