@@ -28,6 +28,7 @@ mod export;
 mod feed;
 mod hear;
 mod look;
+pub(crate) use look::capture;
 mod share;
 mod update;
 mod wake;
