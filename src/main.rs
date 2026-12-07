@@ -605,7 +605,7 @@ fn run_with_start(mut cli: Cli, start: impl FnOnce(&str, bool) -> Result<(), Str
             let questions = spec.get("questions").map_or(1, |q| q.as_array().map_or(0, Vec::len));
             let r = send("POST", &api(&format!("/{}/asks/round", id(&name)?)), json!({"spec": spec, "project": project(), "by": by}))?;
             let jelly = r["jelly"].as_str().unwrap_or(&name).to_string();
-            let round = &r["state"]["round"];
+            let round = &r["round"];
             let since = format!("seq:{}", r["seq"]);
             if json {
                 return print(json!({"jelly": jelly, "round": round, "questions": questions, "since": since, "next": format!("jelly hear --wait {jelly} --since {since} --json")}));

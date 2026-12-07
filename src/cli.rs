@@ -190,7 +190,8 @@ pub enum Cmd {
     /// `jelly ask NAME --spec spec.json` makes an ask page: one or more questions,
     /// each an ask with options (label, does, gains, costs, effort, a
     /// live HTML preview), a recommendation and why. Asking again with the same
-    /// name starts a new round. Spec: {"title", "context", "questions": [{"id",
+    /// name starts a new round. On a jelly that has a view of its own the view
+    /// stays, and draws the questions itself. Spec: {"title", "context", "questions": [{"id",
     /// "question", "context", "recommend", "why", "options": [...]}]}.
     Ask {
         name: String,

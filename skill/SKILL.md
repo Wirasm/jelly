@@ -235,8 +235,15 @@ Make every preview real and different; each runs live in a sandbox. Each answer
 event names its question (`args.title`), round (`args.group`, e.g. `round-1`),
 `args.option` and `args.text`. An answer in words such as "none of these" means
 ask a better round. Asking the same name again starts a new round and withdraws
-open questions. When you acted on the answers: `jelly do sharing applied
+the questions earlier rounds left open. When you acted on the answers: `jelly do sharing applied
 '{"note":"Built in 3f2a1c"}'`.
+
+The same spec on a jelly you made keeps its view: `jelly ask plan --spec
+round.json` only adds the round's asks, each pinned to `#q-<question id>`, and
+your view draws them (`data-ask`) with everything an option carries: `a.options[i].preview`,
+`gains`, `costs`, `effort`. Use it when the questions belong inside a jelly, such
+as a plan that asks in rounds and keeps what was decided. An ask you added with
+`jelly ask plan "…"` stays through new rounds.
 
 ## Hear the person
 
