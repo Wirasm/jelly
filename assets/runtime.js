@@ -525,7 +525,7 @@
     touches: !boot.past,
     may: { act: !agentMode && share?.can_act !== false, talk: !share && !agentMode, commenting: () => commenting },
   });
-  const walk = "__WALK__"({ ui, isOurs, closePop, popped: () => !!pop, compose: hands.compose, may: { act: !agentMode && share?.can_act !== false } });
+  const walk = "__WALK__"({ ui, isOurs, closePop, redraw: () => queueDraw(), popped: () => !!pop, compose: hands.compose, may: { act: !agentMode && share?.can_act !== false } });
 
   let markerEls = [];
   const DAY = 86400000;
@@ -764,7 +764,7 @@
         // A new question opens the stack, unless the page is too short to share with it.
         if (isOpen(a) && innerHeight >= 480) stackOpen = true;
       }
-      const sig = JSON.stringify([a.title, a.context, a.options, a.answer, a.anchor, editing.has(a.id)]);
+      const sig = JSON.stringify([a.title, a.context, a.options, a.answer, a.anchor, editing.has(a.id), !!a.steps?.length && walk.aloud()]);
       if (card.dataset.sig !== sig) { card.dataset.sig = sig; renderCard(card, a); }
       if (list.children[i] !== card) list.insertBefore(card, list.children[i] || null);
       const el = isOpen(a) && anchorOf(a).element;

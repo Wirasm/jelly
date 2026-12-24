@@ -5,7 +5,7 @@
 // step's part, with `anchor.walk` naming the ask and the step.
 //
 // The runtime calls this with the parts of itself it needs (see `walk` there).
-(({ ui, isOurs, compose, may, closePop, popped }) => {
+(({ ui, isOurs, compose, may, closePop, popped, redraw }) => {
   // Only voices on this machine: another would send the words to a server.
   const synth = window.speechSynthesis;
   const voice = () => {
@@ -13,10 +13,15 @@
     const want = (document.documentElement.lang || navigator.language).toLowerCase(), base = want.split("-")[0];
     return local.find((v) => v.lang.toLowerCase() === want) || local.find((v) => v.lang.toLowerCase().split("-")[0] === base);
   };
-  synth?.getVoices(); // Chrome loads them on the first call
+  // Chrome loads them after the first call, when a card may already be drawn.
+  synth?.getVoices();
+  synth?.addEventListener?.("voiceschanged", () => redraw());
   let now = null; // { ask, i, aloud, card, light }
   const left = new Map(); // ask id -> the step it was closed at, to go on from there
   let turn = 0;
+  let speaking = false;
+  // The browser has one voice for all its tabs, so only our own words are cut off.
+  const hush = () => { if (speaking) synth.cancel(); speaking = false; };
   const partOf = (step) => { try { const el = document.querySelector(step.at); return el && !isOurs(el) && el.getClientRects().length ? el : null; } catch { return null; } };
 
   function start(ask, aloud) {
@@ -35,7 +40,7 @@
   }
   function end() {
     turn++;
-    synth?.cancel();
+    hush();
     if (now) left.set(now.ask.id, now.i);
     now?.card.remove();
     now?.light.remove();
@@ -62,13 +67,15 @@
     next.focus({ preventScroll: true });
     el?.scrollIntoView({ block: el.getBoundingClientRect().height > innerHeight * 0.6 ? "start" : "center" });
     place();
-    synth?.cancel();
+    hush();
     if (!aloud) return;
     const u = new SpeechSynthesisUtterance(s.say);
     u.voice = voice();
     if (u.voice) u.lang = u.voice.lang;
     // Goes on by itself, but the last step waits: Done is the person's to press.
-    u.onend = () => setTimeout(() => { if (turn === mine && now && now.i + 1 < ask.steps.length) step(1); }, 500);
+    speaking = true;
+    u.onerror = () => { if (turn === mine) speaking = false; };
+    u.onend = () => setTimeout(() => { if (turn === mine) speaking = false; if (turn === mine && now && now.i + 1 < ask.steps.length) step(1); }, 500);
     synth.speak(u);
   }
   /** Lights the step's part and sets the card below it, or above, or over the bottom of the page. */
@@ -85,7 +92,7 @@
   function say() {
     const { ask, i, aloud, card, light } = now, el = partOf(ask.steps[i]) || document.body, r = card.getBoundingClientRect();
     turn++;
-    synth?.cancel();
+    hush();
     card.hidden = light.hidden = true;
     const here = now;
     compose(el, r.left, Math.min(r.top, innerHeight - 220), { ...(!partOf(ask.steps[i]) && { selector: ask.steps[i].at, quote: "" }), walk: { ask: ask.id, step: i + 1 } }, (tool) => {
