@@ -537,7 +537,7 @@ fn run_with_start(mut cli: Cli, start: impl FnOnce(&str, bool) -> Result<(), Str
         }
         Cmd::Decided { all } => {
             let p = if all { String::new() } else { project() };
-            let decided = get(&format!("{}/api/asks?answered=true&project={}", cli.url, encode(&p)))?;
+            let decided = get(&format!("{}/api/decided?project={}", cli.url, encode(&p)))?;
             if json {
                 return print(decided);
             }
@@ -546,8 +546,7 @@ fn run_with_start(mut cli: Cli, start: impl FnOnce(&str, bool) -> Result<(), Str
                 return output(format_args!("Nothing decided yet{}.\n", if p.is_empty() { String::new() } else { format!(" in project {p} (--all for every project)") }));
             }
             for item in items {
-                let ask = store::Ask::deserialize(item).map_err(|e| e.to_string())?;
-                output(format_args!("{}\n", decided_line(item["jelly"].as_str().unwrap_or("?"), &ask)))?;
+                output(format_args!("{}\n", decided_line(item)?))?;
             }
             Ok(())
         }
@@ -1217,7 +1216,7 @@ fn write_inbox(output: &mut impl Write, project: &str, hook: bool, batch: &store
         }
         writeln!(output, "Details: `jelly state NAME`, `jelly waiting`. Answer on a comment with `jelly reply`.")?;
         if batch.events.iter().any(|i| i.event.args.as_ref().is_some_and(|a| a["anchor"]["hand"].is_object())) {
-            writeln!(output, "A change by hand shows on the page until you resolve it: put it in the view, then `jelly reply NAME ID \"…\" --resolve`.")?;
+            writeln!(output, "A change by hand is on the page but not in your jelly: put it in the view (`jelly shape`), or in the state when the text comes from there (`jelly set`), then `jelly reply NAME ID \"…\" --resolve`.")?;
         }
     }
     output.flush()
@@ -1368,9 +1367,17 @@ fn comment_line(jelly: &str, c: &store::Comment) -> String {
     format!("{jelly}  {} on {}{}: {:?}{}{thread}{}", c.id, store::comment_place(&c.anchor), store::named(&c.by), c.text, store::comment_detail(&c.anchor), if c.resolved { " (resolved)" } else { "" })
 }
 
-/// One decision: `sasha:plan  3 days ago  "Which hero?" → Quiet white: "keep the button blue"`.
-fn decided_line(jelly: &str, ask: &store::Ask) -> String {
-    let Some(answer) = &ask.answer else { return format!("{jelly}  {}", ask.summary()) };
+/// One item of `/api/decided`: `sasha:plan  3 days ago  "Which hero?" → Quiet white: "keep the button blue"`,
+/// or `sasha:plan  just now  #cta: Moved it before "Reviews" (#reviews)`.
+fn decided_line(item: &Value) -> Result<String, String> {
+    let (jelly, by) = (item["jelly"].as_str().unwrap_or("?"), store::named(item["by"].as_str().unwrap_or("")));
+    let when = server::ago(item["at_ms"].as_u64().unwrap_or(0));
+    if item["comment"].is_object() {
+        let c = store::Comment::deserialize(&item["comment"]).map_err(|e| e.to_string())?;
+        return Ok(format!("{jelly}  {when}  {}: {}{by}", store::comment_place(&c.anchor), c.text));
+    }
+    let ask = store::Ask::deserialize(&item["ask"]).map_err(|e| e.to_string())?;
+    let answer = ask.answer.as_ref().ok_or("the daemon listed an ask nobody answered")?;
     let pick = answer.option.as_deref().map(|id| ask.options.iter().find(|o| o.id == id).map_or(id, |o| if o.label.is_empty() { id } else { &o.label }));
     let what = match (pick, answer.text.is_empty()) {
         (Some(p), true) => p.to_string(),
@@ -1378,7 +1385,7 @@ fn decided_line(jelly: &str, ask: &store::Ask) -> String {
         (None, false) => format!("{:?}", answer.text),
         (None, true) => "seen".into(),
     };
-    format!("{jelly}  {}  {:?} → {what}{}", server::ago(answer.at_ms), ask.title, store::named(&answer.by))
+    Ok(format!("{jelly}  {when}  {:?} → {what}{by}", ask.title))
 }
 
 /// The change that ended `jelly hear --wait`, in one line.

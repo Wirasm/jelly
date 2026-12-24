@@ -1161,7 +1161,7 @@
         body: JSON.stringify({ owner: boot.snapshotOwner, text: agentSnapshot(), width: innerWidth, height: innerHeight, version, errors, dialogs,
           // Only `jelly look`'s own renders measure problems; a person's browser does not pay for them.
           ...(agentMode && { dark: darkRender, contrast: contrast(), problems: darkRender ? [] : problems(), ...(!darkRender && { reads: reads() }) }),
-          page_height: document.documentElement.scrollHeight, asks: askReport() }) }).then((r) => { if (r.status === 409) reload(); }).catch(() => {});
+          page_height: document.documentElement.scrollHeight, asks: askReport(), hands: hands.report() }) }).then((r) => { if (r.status === 409) reload(); }).catch(() => {});
     }, agentMode ? 400 : 1200);
   }
   // How each open ask shows: drawn by the view or in jelly's stack, and whether

@@ -115,32 +115,44 @@ pub(super) async fn unask(State(app): State<Shared>, Path((name, id)): Path<(Str
 #[derive(Deserialize)]
 pub(super) struct ProjectQ {
     pub(super) project: Option<String>,
-    /// List answered items instead of open ones: the decision record.
-    #[serde(default)]
-    pub(super) answered: bool,
     /// Only jellies this agent owns (`Jelly::owner`).
     pub(super) mine: Option<String>,
 }
 
-/// Everything open for the person, newest first; with `answered=true`, every
-/// answered item instead: what was asked, what was picked, by whom, and when.
+impl ProjectQ {
+    fn wants(&self, j: &crate::store::Jelly) -> bool {
+        j.name != PAGE && self.project.as_deref().is_none_or(|p| p.is_empty() || j.project() == p)
+            && self.mine.as_deref().is_none_or(|m| j.owner() == m)
+    }
+}
+
+/// Everything open for the person, newest first.
 pub(super) async fn asks_list(State(app): State<Shared>, Query(q): Query<ProjectQ>) -> Json<Value> {
     let store = app.store.lock().expect("store lock");
-    let project = q.project.filter(|p| !p.is_empty());
     let mut items: Vec<Value> = Vec::new();
-    let wanted = |j: &&crate::store::Jelly| j.name != PAGE && project.as_deref().is_none_or(|p| j.project() == p)
-        && q.mine.as_deref().is_none_or(|m| j.owner() == m);
-    for j in store.list().filter(wanted) {
-        for a in j.asks.iter().filter(|a| if q.answered { a.answer.is_some() } else { a.is_open() }) {
+    for j in store.list().filter(|j| q.wants(j)) {
+        for a in j.asks.iter().filter(|a| a.is_open()) {
             let mut v = serde_json::to_value(a).expect("serializes");
             v["jelly"] = json!(j.name);
             v["about"] = json!(j.about);
             items.push(v);
         }
     }
-    let when = |i: &Value| i["answer"]["at_ms"].as_u64().or(i["at_ms"].as_u64()).unwrap_or(0);
-    items.sort_by_key(|i| std::cmp::Reverse(when(i)));
+    items.sort_by_key(|i| std::cmp::Reverse(i["at_ms"].as_u64().unwrap_or(0)));
     Json(json!(items))
+}
+
+/// What people decided, newest first: each answered ask (`ask`) and each change
+/// by hand that stands (`comment`), with its jelly, who and when.
+pub(super) async fn decided(State(app): State<Shared>, Query(q): Query<ProjectQ>) -> Json<Value> {
+    let store = app.store.lock().expect("store lock");
+    let mut items: Vec<(u64, Value)> = Vec::new();
+    for j in store.list().filter(|j| q.wants(j)) {
+        items.extend(j.asks.iter().filter_map(|a| a.answer.as_ref().map(|x| (x.at_ms, json!({"jelly": j.name, "by": x.by, "at_ms": x.at_ms, "ask": a})))));
+        items.extend(j.comments.iter().filter(|c| c.is_decision()).map(|c| (c.at_ms, json!({"jelly": j.name, "by": c.by, "at_ms": c.at_ms, "comment": c}))));
+    }
+    items.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+    Json(items.into_iter().map(|(_, i)| i).collect())
 }
 
 #[derive(Deserialize)]

@@ -366,6 +366,7 @@ fn router(app: Shared) -> Router {
         .route("/p/{project}/DESIGN.md", get(get_design))
         .route("/p/{project}/design.css", get(design_css))
         .route("/api/asks", get(asks_list))
+        .route("/api/decided", get(decided))
         .route("/api/show", post(show_full))
         .route("/api/jellies/{name}/asks", post(ask))
         .route("/api/jellies/{name}/asks/round", post(ask_round))
@@ -1119,7 +1120,7 @@ mod tests {
             let app = app.clone();
             let mine = mine.map(String::from);
             async move {
-                let q = ProjectQ { project: Some("p".into()), answered: false, mine };
+                let q = ProjectQ { project: Some("p".into()), mine };
                 asks_list(State(app), Query(q)).await.0.as_array().unwrap().iter()
                     .map(|i| i["jelly"].as_str().unwrap().to_string()).collect::<Vec<_>>()
             }

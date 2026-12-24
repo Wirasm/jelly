@@ -34,7 +34,7 @@
 
   // ---- playing the changes --------------------------------------------------
 
-  const played = new Map(); // comment id -> { el, kind }
+  const played = new Map(); // comment id -> { el, kind, over }; `over`: the view does not have it
   // Elements that differ from what the view made, whether played or changed just now by this person.
   const touched = new WeakSet();
   const strokesOn = [];
@@ -59,6 +59,8 @@
     size(el, h) {
       const w = Math.round(+h.w), t = Math.round(+h.h);
       if (!(w > 0 && t > 0)) return null;
+      const r = el.getBoundingClientRect();
+      if (Math.round(r.width) === w && Math.round(r.height) === t) return false;
       setSize(el, w, t);
       return true;
     },
@@ -93,7 +95,7 @@
       const changed = PLAY[h.do](there, h);
       if (changed === null) { played.delete(c.id); continue; }
       if (changed) touched.add(there);
-      played.set(c.id, { el: there, kind: h.do });
+      played.set(c.id, { el: there, kind: h.do, over: changed || !!before?.over });
     }
     drawStrokes(now);
   }
@@ -119,6 +121,13 @@
     ui().appendChild(svg);
     return svg;
   }
+  /** For `jelly look`: which open changes play over the view, which it has, and which fit nothing on it. */
+  const report = () => open().filter((c) => c.anchor.hand.do !== "draw" || !played.has(c.id)).map((c) => {
+    const p = played.get(c.id), id = /^#[^\s>]+$/.test(c.anchor.selector);
+    // A removed part the view no longer has is a change taken in.
+    const gone = c.anchor.hand.do === "remove" && id && !document.querySelector(c.anchor.selector);
+    return { id: c.id, shown: p ? (p.over ? "over" : "in") : gone ? "in" : "lost" };
+  });
   /** The element a comment's pin sits at: where a moved part is now, and beside a removed one. */
   function placeOf(c) {
     if (!c.anchor?.hand || c.resolved) return undefined;
@@ -386,11 +395,13 @@
   const SPEECH = may.talk && Speech && typeof Speech.available === "function" && "processLocally" in Speech.prototype;
   /** Writes what is said into `ta` until `stop`. A part pointed at lands between the words said then. */
   async function listen(ta, say, gone, ended) {
-    const lang = navigator.language, which = { langs: [lang], processLocally: true };
+    let lang, has = "unavailable";
+    const which = () => ({ langs: [lang], processLocally: true });
     try {
-      let has = await Speech.available(which);
-      if (has === "unavailable") { say(`This browser cannot turn ${lang} speech into text on this machine. Your system's dictation works in this field.`); return null; }
-      if (has !== "available") { say(`Getting the ${lang} speech model for this browser. It is needed once…`); if (!(await Speech.install(which))) throw new Error("the speech model did not install"); }
+      // The first of the person's languages this browser can hear on this machine.
+      for (lang of navigator.languages) { has = await Speech.available(which()); if (has !== "unavailable") break; }
+      if (has === "unavailable") { say(`This browser cannot turn ${navigator.language} speech into text on this machine. Your system's dictation works in this field.`); return null; }
+      if (has !== "available") { say(`Getting the ${lang} speech model for this browser. It is needed once…`); if (!(await Speech.install(which()))) throw new Error("the speech model did not install"); }
     } catch (e) { say(`Could not start listening: ${e.message}`); return null; }
     if (gone()) return null;
     let kept = ta.value.trim(), heard = [], tokens = [], on = true;
@@ -404,11 +415,11 @@
     const r = new Speech();
     Object.assign(r, { lang, processLocally: true, continuous: true, interimResults: true });
     r.onresult = (e) => { if (!on) return; heard = words([...e.results].map((x) => x[0].transcript).join(" ")).split(" ").filter(Boolean); write(); };
-    r.onerror = (e) => { if (["no-speech", "aborted"].includes(e.error)) return; on = false; say(e.error === "not-allowed" ? "The browser did not allow the microphone." : `Stopped listening: ${e.error}`); };
+    r.onerror = (e) => { if (["no-speech", "aborted"].includes(e.error)) return; on = false; say({ "not-allowed": "The browser did not allow the microphone.", "audio-capture": "No microphone was found." }[e.error] || `Stopped listening: ${e.error}`); };
     // A long silence ends a session; what was said stays and a new one goes on.
     r.onend = () => { kept = text(); heard = []; tokens = []; if (on) { try { r.start(); return; } catch {} } ended(); };
     r.start();
-    say("Listening on this machine. Click parts while you talk.");
+    say(`Listening in ${new Intl.DisplayNames("en", { type: "language" }).of(lang)}, on this machine. Click parts while you talk.`);
     return {
       point(token) { tokens.push({ after: heard.length, token }); write(); },
       stop() { if (!on) return; on = false; r.stop(); say("Click other parts to point at them too."); },
@@ -440,5 +451,5 @@
     composing.point(e.target);
   }, true);
 
-  return { play, placeOf, compose, pointing: () => !!composing, busy: () => !!tool };
+  return { play, report, placeOf, compose, pointing: () => !!composing, busy: () => !!tool };
 })

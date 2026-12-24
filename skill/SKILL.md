@@ -281,7 +281,7 @@ walkthrough a1`. `jelly look` marks a step whose part is not on the page.
 ### What they already decided
 
 `jelly decided` lists every answered ask in this project, newest first, with the
-option picked and their words. Read it before you ask: a question they have
+option picked and their words, and every change they made by hand. Read it before you ask: a question they have
 answered costs them more than the one you save by guessing right. It covers
 jellies that still exist.
 
@@ -312,7 +312,10 @@ plan: commented c6 on #login "Login": put this under [2] and make it smaller · 
 - The page already shows it, to everyone and in `jelly look`, but your view does
   not have it. Put it in the source (or in the state, when the text comes from
   there), `jelly shape`, then `jelly reply plan c4 "In the view now." --resolve`.
-  In that order: resolving first shows the old page again.
+  In that order: resolving first shows the old page again. `jelly look` has a
+  `by hand` line with what the view still lacks and what you can resolve, and a
+  `!` line for a change whose part you reworded or removed, which the page no
+  longer shows: take it in from its words.
 - It is a decision about that part, not a hint. Keep their exact words. Ask what
   follows from it: a renamed button is usually renamed in the code too.
 - When you think it is wrong, reply with why and leave it open. Do not resolve
@@ -320,6 +323,10 @@ plan: commented c6 on #login "Login": put this under [2] and make it smaller · 
 - A drawing is in the png: `jelly look plan --at "#login"`.
 - `[2]` in a comment is another part they clicked while writing or talking.
   Spoken text can hold a misheard word; the parts are exact.
+
+A question in a comment is done when you answered it: reply with `--resolve`.
+They still see the answer, and a word back opens the thread again. Leave a
+thread open only while you need something from them.
 
 Correct a wrong reply with `--edit` rather than a second reply, so the person
 reads one answer. `--edit` and `unreply` reach the last reply on that thread

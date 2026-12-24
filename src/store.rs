@@ -143,7 +143,8 @@ pub fn comment_detail(anchor: &Value) -> String {
         out += &format!(" · [{}] is {} {:?}", i + 2, text(&p["selector"]), text(&p["quote"]));
     }
     if let Some(kind) = anchor["hand"]["do"].as_str() {
-        out += &format!(" · by hand ({kind})");
+        let to = &anchor["hand"]["target"]["selector"];
+        out += &if to.is_string() { format!(" · by hand ({kind} {} {})", text(&anchor["hand"]["side"]), text(to)) } else { format!(" · by hand ({kind})") };
     }
     if let Some(ask) = anchor["walk"]["ask"].as_str() {
         out += &format!(" · said at step {} of walkthrough {ask}", anchor["walk"]["step"]);
@@ -154,6 +155,14 @@ pub fn comment_detail(anchor: &Value) -> String {
 impl Comment {
     pub fn is_whole_jelly(&self) -> bool {
         !self.anchor["selector"].is_string()
+    }
+
+    /// A change by hand that stands: open, or closed by an agent's reply. One
+    /// the person took back, or replaced with a newer one, was closed without.
+    /// A drawing says something about a part; it does not decide it.
+    pub fn is_decision(&self) -> bool {
+        is_person(&self.by) && self.anchor["hand"]["do"].as_str().is_some_and(|d| d != "draw")
+            && (!self.resolved || self.replies.last().is_some_and(|r| !is_person(&r.by)))
     }
 
     /// The agent replied last on an open thread: the person has something to read.
@@ -2952,8 +2961,8 @@ mod tests {
     #[test]
     fn a_change_by_hand_and_the_parts_pointed_at_reach_the_agent_in_one_line() {
         let anchor = serde_json::json!({"selector": "#cta", "quote": "Buy", "points": [{"selector": "#risk", "quote": "Risks"}],
-            "hand": {"do": "move"}, "walk": {"ask": "a1", "step": 2}});
-        assert_eq!(comment_detail(&anchor), r##" · [2] is #risk "Risks" · by hand (move) · said at step 2 of walkthrough a1"##);
+            "hand": {"do": "move", "side": "before", "target": {"selector": "#top"}}, "walk": {"ask": "a1", "step": 2}});
+        assert_eq!(comment_detail(&anchor), r##" · [2] is #risk "Risks" · by hand (move before #top) · said at step 2 of walkthrough a1"##);
         assert_eq!(comment_detail(&serde_json::json!({"selector": "#cta"})), "");
         assert_eq!(comment_detail(&Value::Null), "");
     }

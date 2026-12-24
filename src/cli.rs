@@ -352,9 +352,10 @@ pub enum Cmd {
     },
     /// Take back an ask that no longer applies.
     Unask { name: String, id: String },
-    /// What the person already decided: every answered ask in this project,
-    /// newest first, with the option picked and their words. Read it before you
-    /// ask. It covers the jellies that still exist, archived ones too.
+    /// What the person already decided in this project, newest first: each
+    /// answered ask with the option picked and their words, and each change they
+    /// made by hand. Read it before you ask. It covers the jellies that still
+    /// exist, archived ones too.
     Decided {
         /// Every project.
         #[arg(long)]
