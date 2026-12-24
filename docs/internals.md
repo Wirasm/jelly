@@ -231,7 +231,9 @@ or relay operation for it. The view's source and the state stay as they are:
 each browser, and `jelly look`, plays the open ones over the view in the order
 they were made, again whenever the view draws a part anew. `anchor.hand.was` is
 the part's text without spaces when it was changed. A selector that is a path
-must still lead to that text, or the change is not played; an id is trusted.
+must still lead to that text; when it does not, the one part of its kind with
+that text is it, and with none or several the change is not played. An id is
+trusted. Dragging lifts the card or row the pointer is in, not the words under it.
 When several parts say the same (a row's "Delete", an icon), `near` holds the
 text around the part too. A change that fits nothing on the page has a dashed
 pin at the top, and a `!` line in `jelly look`. Resolving one that is on screen

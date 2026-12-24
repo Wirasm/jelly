@@ -479,7 +479,7 @@
   function setMode(on) {
     commenting = on;
     btn.classList.toggle("on", on);
-    btn.textContent = on ? "Click or drag a part · Esc" : "Comment";
+    btn.textContent = on ? (matchMedia("(pointer: coarse)").matches ? "Tap a part, or here to stop" : "Click or drag a part · Esc") : "Comment";
     if (!on && hovered) { hovered.classList.remove("jf-hover"); hovered = null; }
     if (embedded) parent.postMessage({ type: "jelly:commenting", name: boot.name, on }, location.origin);
   }
@@ -540,7 +540,7 @@
     const msgs = [{ by: f.by, text: f.text, at_ms: f.at_ms }, ...(f.replies || [])];
     const p = openPop(x, y, `<div class="jf-on"></div><div class="jf-thread"></div>
       <textarea placeholder="${f.resolved ? "Not done? Say what is still off" : "Reply"}"></textarea>
-      <div class="jf-row"><button class="jf-close">Close</button>${f.resolved ? "" : '<button class="jf-resolve">${f.anchor?.hand ? "Take back" : "Resolve"}</button>'}<button class="jf-send">Reply</button></div>`);
+      <div class="jf-row"><button class="jf-close">Close</button>${f.resolved ? "" : `<button class="jf-resolve">${f.anchor?.hand ? "Take back" : "Resolve"}</button>`}<button class="jf-send">Reply</button></div>`);
     p.querySelector(".jf-on").textContent = f.anchor?.quote ? `on "${f.anchor.quote}"` : `on ${f.anchor?.selector || "the jelly"}`;
     const t = p.querySelector(".jf-thread");
     for (const m of msgs) {
@@ -574,7 +574,7 @@
     shown.forEach((f, i) => {
       const byHand = f.anchor.hand && !f.resolved, el = byHand ? hands.placeOf(f) : anchorOf(f).element;
       // A change that fits nothing on the page now still has a pin, at the top, to read or take back.
-      if (byHand && !el) return pinAt(f, i, 4 + 24 * lost++, 4, "This change no longer fits the page. ");
+      if (byHand && el === undefined) return pinAt(f, i, 4 + 24 * lost++, 4, "This change no longer fits the page. ");
       // A part that is not on screen now (another tab, a closed section) shows no pin.
       if (!el || !el.getClientRects().length) return;
       const r = el.getBoundingClientRect();
@@ -624,6 +624,8 @@
     * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; letter-spacing: normal; text-transform: none; }
     .sheet { pointer-events: auto; width: min(640px, calc(100vw - 16px)); margin-bottom: 8px; display: grid; justify-items: center; gap: 6px;
       --bg: var(--jy-card); --ink: var(--jy-ink); --soft: var(--jy-muted); --line: var(--jy-line-2); --tint: var(--jy-soft); --accent: var(--jy-brand); --accent-ink: var(--jy-brand-text); }
+    /* Clear of the Comment button, which is over the bottom right corner. */
+    @media (max-width: 860px) { .sheet { margin-bottom: 46px; } }
     .tab { all: unset; cursor: pointer; font-size: 13px; font-weight: 600; padding: 6px 14px; border-radius: 999px; background: var(--ink); color: var(--bg); box-shadow: 0 6px 18px -6px rgba(0,0,0,.5); }
     .list { width: 100%; max-height: min(70vh, 560px); overflow-y: auto; display: grid; gap: 8px; padding: 2px; }
     .shut .list { display: none; }

@@ -55,7 +55,7 @@
   function show() {
     const { ask, i, aloud, card } = now, s = ask.steps[i], el = partOf(s), mine = ++turn;
     card.querySelector(".jf-walk-say").textContent = s.say;
-    card.querySelector(".jf-walk-at").textContent = `${i + 1} of ${ask.steps.length}`;
+    card.querySelector(".jf-walk-at").textContent = `${i + 1} of ${ask.steps.length}${el ? "" : " · this part is not on screen now"}`;
     card.querySelector('[data-go="back"]').disabled = i === 0;
     const next = card.querySelector('[data-go="next"]');
     next.textContent = i + 1 === ask.steps.length ? "Done" : "Next";
@@ -88,7 +88,7 @@
     synth?.cancel();
     card.hidden = light.hidden = true;
     const here = now;
-    compose(el, r.left, Math.min(r.top, innerHeight - 220), { walk: { ask: ask.id, step: i + 1 } }, (tool) => {
+    compose(el, r.left, Math.min(r.top, innerHeight - 220), { ...(!partOf(ask.steps[i]) && { selector: ask.steps[i].at, quote: "" }), walk: { ask: ask.id, step: i + 1 } }, (tool) => {
       if (now !== here) return;
       // Changing the part by hand needs the page: the walkthrough starts again at this step.
       if (tool) return end();

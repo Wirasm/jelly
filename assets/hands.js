@@ -38,12 +38,21 @@
   const twins = (el) => { let n = 0; for (const o of document.body.getElementsByTagName(el.tagName)) if (print(o) === print(el) && ++n > 1) return true; return false; };
   /** What finds `el` again: its text and, for a path to one of several alike, the text around it. */
   const mark = (el) => ({ was: was(el), ...(!byId(selectorFor(el)) && twins(el) && { near: around(el) }) });
+  const says = (el, m) => (print(el) === m.was || was(el) === m.was) && (m.near === undefined || around(el) === m.near);
   function find(selector, m) {
+    const el = at(selector, m);
+    // The view, or another change taken back, may have shifted the path: then
+    // the part is the only one of its kind with the same words.
+    const tag = !el && (m.was || m.near) && selector.match(/([\w-]+):nth-of-type\(\d+\)$/)?.[1];
+    const same = tag ? [...document.body.getElementsByTagName(tag)].filter((n) => says(n, m) && !isOurs(n)) : [];
+    return el || (same.length === 1 ? same[0] : null);
+  }
+  function at(selector, m) {
     let el;
     try { el = document.querySelector(selector); } catch { return null; }
     if (!el || isOurs(el) || el === document.body || !document.body.contains(el) || el.closest("script, style, link, template, noscript")) return null;
     // An id names one part, whatever it says now; a path must still lead to the same words.
-    return byId(selector) || (print(el) === m.was || was(el) === m.was) && (m.near === undefined || around(el) === m.near) ? el : null;
+    return byId(selector) || says(el, m) ? el : null;
   }
 
   // ---- playing the changes --------------------------------------------------
@@ -197,9 +206,12 @@
     const gone = c.anchor.hand.do === "remove" && id && !document.querySelector(c.anchor.selector);
     return { id: c.id, shown: p ? (p.over ? "over" : "in") : gone ? "in" : "lost" };
   });
-  /** The element a comment's pin sits at: where a moved part is now, and beside a removed one. */
+  /** The element a change's pin sits at: the part, or what is beside a removed one.
+   *  Null while the part is not on screen (another tab), undefined when the change fits nothing. */
   function placeOf(c) {
-    let el = played.get(c.id)?.el || null;
+    const p = played.get(c.id);
+    let el = p?.el;
+    if (p && p.kind !== "remove") return el.getClientRects().length ? el : null;
     while (el && !el.getClientRects().length) el = [el.nextElementSibling, el.previousElementSibling].find((s) => s?.getClientRects().length) || el.parentElement;
     return el;
   }
@@ -261,6 +273,22 @@
     keep(el, anchor, { do: "remove", ...at }, "Removed it", back);
     setMode(true);
   }
+
+  /** What a person means when they grab `el`: the card, row or group it is in,
+   *  one of several alike, not the words under the pointer. */
+  function whole(el) {
+    const kind = (n) => `${n.localName}.${[...n.classList].find((c) => !c.startsWith("jf-")) || ""}`;
+    for (let n = el; n && n !== document.body; n = n.parentElement) {
+      if (n.localName === "svg") return n;
+      const row = ["LI", "TR"].includes(n.tagName) || n.children.length > 0 && !getComputedStyle(n).display.startsWith("inline");
+      if (!row || ![...n.parentElement.children].some((s) => s !== n && kind(s) === kind(n))) continue;
+      // A whole chapter of the page is more than anyone grabs by a word of it.
+      return n.getBoundingClientRect().height > innerHeight * 0.7 ? el : n;
+    }
+    return el;
+  }
+  // A custom element that draws its parts in a shadow root is one part from out here.
+  const sealed = (el) => !!el.shadowRoot || el.localName.includes("-") && !el.firstElementChild;
 
   /** What a tool listens to until it is over. `end` runs once, on Esc with false. */
   let tool = null;
@@ -410,9 +438,16 @@
    *  into the anchor; `after` runs when it is over, with true when a tool took its place. */
   function compose(el, x, y, more = {}, after = () => {}) {
     const anchor = { ...anchorFor(el), ...more }, points = [], marks = [];
-    const whole = el === document.body || el === document.documentElement;
-    const tools = whole ? [] : [writable(el) && ["Rewrite", () => rewrite(el, x, y)], ["Move", () => move(el)], ["Resize", () => resize(el)],
+    const only = el === document.body || el === document.documentElement || sealed(el);
+    const tools = only ? [] : [writable(el) && ["Rewrite", () => rewrite(el, x, y)], ["Move", () => move(whole(el))], !(el.closest("svg") && el.localName !== "svg") && ["Resize", () => resize(el)],
       ["Draw", () => draw(el)], ["Remove", () => remove(el)]].filter(Boolean);
+    // Beside the part, or over its right end, so the parts around it stay in reach to point at.
+    if (el !== document.body && el !== document.documentElement) {
+      const r = el.getBoundingClientRect(), W = document.documentElement.clientWidth;
+      if (r.right + 310 < W) { x = r.right + 12; y = r.top - 10; }
+      else if (r.left > 310) { x = r.left - 302; y = r.top - 10; }
+      else { x = W - 298; y = Math.min(y, r.bottom); }
+    }
     let over = false;
     const end = (tool) => { if (over) return; over = true; talk?.stop(); composing = null; marks.forEach((m) => m.remove()); after(!!tool); };
     const p = openPop(x, y, `<div class="jf-on"></div><textarea placeholder="What should change here?"></textarea>
@@ -511,13 +546,13 @@
     // The view does not act on it, and an open comment keeps the caret.
     e.preventDefault();
     e.stopImmediatePropagation();
-    if (type === "pointerdown" && e.pointerType === "mouse" && e.button === 0 && !composing && e.target !== document.body && e.target !== document.documentElement) press = { el: e.target, x: e.clientX, y: e.clientY };
+    if (type === "pointerdown" && e.pointerType === "mouse" && e.button === 0 && !composing && e.target !== document.body && e.target !== document.documentElement && !sealed(e.target)) press = { el: e.target, x: e.clientX, y: e.clientY };
   }, true);
   addEventListener("pointermove", (e) => {
     if (!press || tool || Math.hypot(e.clientX - press.x, e.clientY - press.y) < 7) return;
     const { el } = press;
     press = null;
-    move(el, true);
+    move(whole(el), true);
   }, true);
   addEventListener("pointerup", () => { press = null; }, true);
   addEventListener("dragstart", (e) => { if (press || tool) e.preventDefault(); }, true);
