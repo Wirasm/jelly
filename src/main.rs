@@ -282,8 +282,8 @@ fn run_with_start(mut cli: Cli, start: impl FnOnce(&str, bool) -> Result<(), Str
             };
             let view = text(view, "view.html")?.ok_or("give --view, --from or --recipe")?;
             let verbs = text(verbs, "verbs.js")?.ok_or("give --verbs, --from or --recipe")?;
-            // A recipe's assets belong to its example state: the review recipe's
-            // full.diff would otherwise show beside your own review.
+            // A recipe's assets belong to its example state: the compare recipe's
+            // pages are no part of your own comparison.
             let recipe_assets = recipe.filter(|_| state.is_none()).into_iter().flat_map(|r| r.assets());
             let state: Value = match text(state, "state.json")? {
                 Some(s) => serde_json::from_str(&s).map_err(|e| format!("state is not JSON: {e}"))?,

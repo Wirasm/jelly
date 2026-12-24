@@ -11,12 +11,23 @@ a decision they can live through before they make it, a prototype, a plan. Every
 http://127.0.0.1:7878. They click it, answer your questions and comment on any
 part of it, and you hear all of it.
 
+**The page is yours.** What it looks like, how it is laid out, what it is made
+of and what a person can do in it is your call, every time. Nothing in this
+guide is a template to fill in. What is fixed is short:
+
+- They can trust it: real data, real proof, and what you do not know said plainly.
+- They react, they do not author: give them things to pick, press, move or doubt,
+  never an empty field to fill.
+- What they decide goes through a verb or an ask, so you hear it and they can undo it.
+- You looked at it, and used it with `jelly try`, before you said it was ready.
+
+Everything else here is what has worked. Break it when you have something better.
+
 **A prototype looks like their product, not like jelly.** When you show a
 feature, a screen or a flow for the person's project, build it from that
 project's own stylesheets, tokens, components and markup. Read its DESIGN.md or
 component code first. jelly has no component library on purpose; what it gives
-you is frames, such as the `compare` recipe, that hold your screens and make
-them easy to walk through and act on.
+you is a wall, the `compare` recipe, that runs your versions side by side.
 
 When the product is running, start a mock from its real screen:
 
@@ -25,7 +36,7 @@ jelly capture http://localhost:3000/settings --out /tmp/shots --name settings   
 ```
 
 Read the png to see what is there. Change the HTML to show your proposal and
-use it as a preview, an exhibit or a screen in `compare`, so the person judges
+use it as a preview, an exhibit or a version in `compare`, so the person judges
 the change on the screen they know. The page is loaded with no login, and its
 pictures and fonts stay at the product's addresses.
 
@@ -83,6 +94,7 @@ person see it, and take the strongest form the question deserves:
 | What is going on right now? | A habitat they can leave open: each thing alive, what needs them rising to the surface |
 | Which one should I pick? | Each option as something to use or live in for a minute, with the consequence arriving |
 | Is this right? | They predict, then the real code runs and answers |
+| Did you do it, and does it work? | Films of it being used, next to the same try failing on the version before, along the route you really took |
 
 These are not a menu. The best form is usually one that belongs to this subject
 and no other. How to get there:
@@ -455,8 +467,9 @@ jelly make plan --recipe plan --state my.json --about "Plan: …"
 jelly recipes plan --out /tmp/plan             # its files, to edit; then jelly make plan --from /tmp/plan
 ```
 
-- `review`: you changed code and the person must judge it. What they
-  asked for, wired to the changes, before and after, approve or push back.
+- `review`: the person must judge work you did. Your proof as films they can
+  doubt, and how you got there: each version on the way and what broke it.
+  No diff to read.
 - `plan`: work with more than three steps. A live track they can
   reorder, veto or gate while you work.
 - `triage`: ten to a hundred items to agree on. You sort them into
@@ -469,9 +482,9 @@ jelly recipes plan --out /tmp/plan             # its files, to edit; then jelly 
   competing explanations, and they say which they believe.
 - `monitor`: something that runs for minutes or hours. Live charts fed by
   `jelly do`, with pause, stop and limits your loop obeys.
-- `compare`: a prototype, a spike or a few takes on one feature. A frame
-  to switch version, walk each flow step by step, comment and pick one. The
-  screens use the project's own stylesheets and markup, never a jelly look.
+- `compare`: prototypes, takes or designs to choose between. Every version
+  is a page of its own, made any way you like, live on one wall: side by side,
+  large, flipped in place, all at the same moment.
 - `quiz`: several people answer in rounds against a clock while you run it.
   Join by name, vote, reveal, scores; you write later rounds from the answers.
 
