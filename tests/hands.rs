@@ -57,6 +57,25 @@ fn look_shows_the_page_as_the_person_changed_it_by_hand() {
     assert_eq!(shown(&jelly(&d, &["look", "a", "--text"]), &words), ["Old lead", "One", "Two", "Three", "Four"]);
 }
 
+/// A link holder can send any anchor. None of these may run, restyle the page,
+/// empty a container or stop the runtime, and each is reported.
+#[test]
+fn an_anchor_that_is_not_a_change_jelly_can_play_leaves_the_page_alone() {
+    let d = Daemon::start();
+    make(&d, "<style id='css'>h1{}</style><script id='js'></script><h1 id='lead'>Lead</h1><div id='app'><button>Go</button></div>");
+    by_hand(&d, "#lead", json!({"do": "write", "was": "Lead", "from": "Lead", "to": {"toString": 1, "valueOf": 1}}));
+    by_hand(&d, "#js", json!({"do": "write", "was": "", "from": "", "to": "document.body.append('ran')"}));
+    by_hand(&d, "#css", json!({"do": "write", "was": "h1{}", "from": "h1{}", "to": "h1{display:none}"}));
+    by_hand(&d, "#app", json!({"do": "write", "was": "Go", "from": "Go", "to": "Gone"}));
+    by_hand(&d, "#lead", json!({"do": "size", "was": "Lead", "w": "1e9", "h": null}));
+    let look = jelly(&d, &["look", "a", "--text"]);
+    assert_eq!(shown(&look, &["Lead", "Go", "Gone", "ran"]), ["Lead", "Go"], "{look}");
+    assert!(!look.contains("error "), "{look}");
+    for id in ["c1", "c2", "c3", "c4", "c5"] {
+        assert!(look.contains(&format!("!        {id} was changed by hand, but")), "{look}");
+    }
+}
+
 #[test]
 fn a_walkthrough_waits_as_an_ask_and_look_names_a_step_whose_part_is_gone() {
     let d = Daemon::start();

@@ -232,12 +232,18 @@ each browser, and `jelly look`, plays the open ones over the view in the order
 they were made, again whenever the view draws a part anew. `anchor.hand.was` is
 the part's text without spaces when it was changed. A selector that is a path
 must still lead to that text, or the change is not played; an id is trusted.
-Resolving one that is on screen reloads the page to show the view without it.
-A second rewrite of one part replaces the first, from the view's own text.
+When several parts say the same (a row's "Delete", an icon), `near` holds the
+text around the part too. A change that fits nothing on the page has a dashed
+pin at the top, and a `!` line in `jelly look`. Resolving one that is on screen
+reloads the page to show the view without it, once the person has closed what
+they were writing or drawing. A second rewrite of one part replaces the first,
+from the view's own text; of several open ones, the newest plays.
 
-A link holder's anchor is not trusted: a text is only ever set as text, and
-numbers are read as numbers. Every change played has a pin, a removed part's on
-the part beside it, so nobody can alter a page without it showing.
+A link holder's anchor is not trusted: `read` takes only text and finite
+numbers, a text is only ever set as text, and only on a part that holds nothing
+but text. Scripts and styles are never touched. Every open change has a pin, a
+removed part's on the part beside it, so nobody can alter a page without it
+showing.
 
 `anchor.points` are the other parts pointed at while writing: `[2]` in the text
 is the first of them. Talk turns speech into text with the browser's own model

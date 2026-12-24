@@ -5,7 +5,7 @@
 // step's part, with `anchor.walk` naming the ask and the step.
 //
 // The runtime calls this with the parts of itself it needs (see `walk` there).
-(({ ui, isOurs, compose, may, closePop }) => {
+(({ ui, isOurs, compose, may, closePop, popped }) => {
   // Only voices on this machine: another would send the words to a server.
   const synth = window.speechSynthesis;
   const voice = () => {
@@ -15,6 +15,7 @@
   };
   synth?.getVoices(); // Chrome loads them on the first call
   let now = null; // { ask, i, aloud, card, light }
+  const left = new Map(); // ask id -> the step it was closed at, to go on from there
   let turn = 0;
   const partOf = (step) => { try { const el = document.querySelector(step.at); return el && !isOurs(el) && el.getClientRects().length ? el : null; } catch { return null; } };
 
@@ -29,12 +30,13 @@
       ${may.act ? '<button data-go="say">Say something</button>' : ""}<button data-go="back">Back</button><button class="jf-send" data-go="next"></button><button data-go="end" aria-label="Close the walkthrough">✕</button></div>`;
     card.onclick = (e) => { const go = e.target.closest("[data-go]")?.dataset.go; if (go) ({ say, back: () => step(-1), next: () => step(1), end })[go](); };
     ui().append(light, card);
-    now = { ask, i: 0, aloud, card, light };
+    now = { ask, i: left.get(ask.id) || 0, aloud, card, light };
     show();
   }
   function end() {
     turn++;
     synth?.cancel();
+    if (now) left.set(now.ask.id, now.i);
     now?.card.remove();
     now?.light.remove();
     now = null;
@@ -43,6 +45,7 @@
     const { ask, i } = now;
     if (i + by >= ask.steps.length) {
       end();
+      left.delete(ask.id);
       if (may.act && !ask.answer) jelly.person.answer(ask.id, {}).catch(console.error);
       return;
     }
@@ -85,8 +88,10 @@
     synth?.cancel();
     card.hidden = light.hidden = true;
     const here = now;
-    compose(el, r.left, Math.min(r.top, innerHeight - 220), { walk: { ask: ask.id, step: i + 1 } }, () => {
+    compose(el, r.left, Math.min(r.top, innerHeight - 220), { walk: { ask: ask.id, step: i + 1 } }, (tool) => {
       if (now !== here) return;
+      // Changing the part by hand needs the page: the walkthrough starts again at this step.
+      if (tool) return end();
       card.hidden = false;
       // Aloud, it waits here: the person had something to say about this step.
       now.aloud = false;
@@ -97,8 +102,10 @@
   addEventListener("scroll", place, true);
   addEventListener("resize", place);
   addEventListener("keydown", (e) => {
-    if (!now || now.card.hidden || e.metaKey || e.ctrlKey || e.altKey) return;
-    const go = { ArrowRight: () => step(1), ArrowLeft: () => step(-1), Escape: end }[e.key];
+    const field = e.composedPath()[0];
+    if (!now || now.card.hidden || popped() || field.isContentEditable || field.matches?.("input, textarea, select") || e.metaKey || e.ctrlKey || e.altKey) return;
+    const go = { // Not past the end: Done answers the ask, so it is pressed on purpose.
+      ArrowRight: () => now.i + 1 < now.ask.steps.length && step(1), ArrowLeft: () => step(-1), Escape: end }[e.key];
     if (!go) return;
     e.preventDefault();
     e.stopImmediatePropagation();

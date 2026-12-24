@@ -417,6 +417,7 @@
     .jf-pop .jf-tools { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; padding-top: 7px; border-top: 1px solid var(--jy-line); } .jf-pop .jf-tools:empty { display: none; }
     .jf-pop .jf-note { font-size: 11px; color: var(--jy-muted); margin-top: 3px; }
     .jf-pop .jf-talk { margin-right: auto; } .jf-pop .jf-talk[aria-pressed="true"] { background: var(--jy-sun); color: var(--jy-sun-ink); border-color: var(--jy-sun); }
+    .jf-marker.lost { background: var(--jy-card); color: var(--jy-ink); outline: 2px dashed var(--jy-bad); }
     .jf-marker.point { background: var(--jy-action); color: var(--jy-action-ink); border-radius: 50%; pointer-events: none; }
     .jf-tool { position: fixed; left: 50%; top: 10px; transform: translateX(-50%); z-index: 2147483002; pointer-events: none; background: var(--jy-sun); color: var(--jy-sun-ink); border-radius: 999px; padding: 6px 14px; font: 600 12.5px var(--jy-font); box-shadow: 0 8px 24px -8px var(--jy-shadow); }
     .jf-lift { opacity: .45 !important; }
@@ -514,16 +515,17 @@
     pop = null;
     was?.remove();
     was?.gone?.();
+    if (was) queueDraw(); // what waited for it to close
   }
 
   const hands = "__HANDS__"({
-    ui, isOurs, selectorFor, openPop, closePop, setMode, reload, redraw: () => queueDraw(), fail: showFailure,
+    ui, isOurs, selectorFor, openPop, closePop, popped: () => !!pop, setMode, reload, redraw: () => queueDraw(), fail: showFailure,
     comments: () => comments,
     // An earlier version shows as it was.
     touches: !boot.past,
     may: { act: !agentMode && share?.can_act !== false, talk: !share && !agentMode, commenting: () => commenting },
   });
-  const walk = "__WALK__"({ ui, isOurs, closePop, compose: hands.compose, may: { act: !agentMode && share?.can_act !== false } });
+  const walk = "__WALK__"({ ui, isOurs, closePop, popped: () => !!pop, compose: hands.compose, may: { act: !agentMode && share?.can_act !== false } });
 
   let markerEls = [];
   const DAY = 86400000;
@@ -531,7 +533,9 @@
   // Open threads, plus resolved ones from the last day so the person sees the answer.
   // A comment without a selector is about the whole jelly: it has no element to
   // pin to, and the jelly page shows it in the jelly's header instead.
-  const visible = () => comments.filter((f) => f.anchor?.selector && (!f.resolved || Date.now() - lastAt(f) < DAY));
+  const visible = () => comments.filter((f) => f.anchor?.selector && (!f.resolved
+    // A change by hand that the person took back or replaced has nothing to read.
+    || Date.now() - lastAt(f) < DAY && !(f.anchor.hand && !f.replies?.length)));
   function thread(f, x, y) {
     const msgs = [{ by: f.by, text: f.text, at_ms: f.at_ms }, ...(f.replies || [])];
     const p = openPop(x, y, `<div class="jf-on"></div><div class="jf-thread"></div>
@@ -566,24 +570,29 @@
     markerEls.forEach((p) => p.remove());
     markerEls = [];
     const shown = visible();
+    let lost = 0;
     shown.forEach((f, i) => {
-      const el = hands.placeOf(f) ?? (f.anchor.hand && !f.resolved ? null : anchorOf(f).element);
+      const byHand = f.anchor.hand && !f.resolved, el = byHand ? hands.placeOf(f) : anchorOf(f).element;
+      // A change that fits nothing on the page now still has a pin, at the top, to read or take back.
+      if (byHand && !el) return pinAt(f, i, 4 + 24 * lost++, 4, "This change no longer fits the page. ");
       // A part that is not on screen now (another tab, a closed section) shows no pin.
       if (!el || !el.getClientRects().length) return;
       const r = el.getBoundingClientRect();
-      const last = f.replies?.at(-1);
-      const pin = document.createElement("div");
-      // Amber: waiting on the agent. Teal: the agent answered. Faded: resolved.
-      pin.className = "jf-marker" + (last && !isPerson(last.by) ? " agent" : "") + (f.resolved ? " done" : "");
-      pin.textContent = f.resolved ? "✓" : i + 1;
-      pin.title = last ? `${who(last.by)}: ${last.text}` : f.text;
       // In the margin left of the element, pointing at it.
-      pin.style.left = Math.max(2, r.left - 24) + scrollX + "px";
-      pin.style.top = r.top + Math.min(r.height, 40) / 2 - 10 + scrollY + "px";
-      pin.onclick = (e) => { e.stopPropagation(); thread(f, r.left, r.bottom); };
-      ui().appendChild(pin);
-      markerEls.push(pin);
+      pinAt(f, i, Math.max(2, r.left - 24) + scrollX, r.top + Math.min(r.height, 40) / 2 - 10 + scrollY);
     });
+  }
+  function pinAt(f, i, left, top, note = "") {
+    const last = f.replies?.at(-1), pin = document.createElement("div");
+    // Amber: waiting on the agent. Teal: the agent answered. Faded: resolved.
+    pin.className = "jf-marker" + (last && !isPerson(last.by) ? " agent" : "") + (f.resolved ? " done" : "") + (note ? " lost" : "");
+    pin.textContent = f.resolved ? "✓" : i + 1;
+    pin.title = note + (last ? `${who(last.by)}: ${last.text}` : f.text);
+    pin.style.left = left + "px";
+    pin.style.top = top + "px";
+    pin.onclick = (e) => { e.stopPropagation(); const r = pin.getBoundingClientRect(); thread(f, r.left + 24, r.bottom); };
+    ui().appendChild(pin);
+    markerEls.push(pin);
   }
   // ---- asks: the view draws them, or they show in jelly's own stack ------------
   // A view that draws an ask itself marks an element `data-ask="<id>"` and
