@@ -457,7 +457,8 @@ daemon/runtime protocol, not authentication.
 ## Agent renders
 
 `look`, `try` and an ask's anchor check run headless Chrome and drive it over
-the DevTools protocol (`run_browser_at` and `drive` in `src/server/look.rs`).
+the DevTools protocol (`run_browser_at` and `drive` in `src/server/look.rs`; the
+browser itself is in `src/server/browser.rs`).
 Each render loads the page, waits for its `load` event, then gives it 2.5 s of
 virtual time, as `--virtual-time-budget` did: the clock stops while requests are
 pending, so data the page fetches arrives before its timers run out. The page's
@@ -498,6 +499,45 @@ screenshot cut to the root element) and the page as one HTML file, made by
 `assets/capture.js` in the loaded page: stylesheets inline, addresses whole,
 and scripts, event attributes and `javascript:` links removed, so the file
 runs nothing wherever it is opened. Only http and https addresses are loaded.
+
+## Filming a page
+
+`jelly film` (`src/server/film.rs`) is all on the CLI side too, so the daemon
+gains no route that opens an address or presses anything.
+
+**A jelly is filmed on a copy.** `film::Copy` reads the jelly and the others of
+its project over the API, starts a second daemon in the CLI's own process on a
+free loopback port and a temporary home, and films that. It has none of what a
+daemon does by itself: no feeds, relay, wakes or updates. So a film needs no
+special mode in the runtime: verbs, comments, Send, undo and a reload work and
+are saved, in the copy, which is removed after the film. The person's jelly, its
+events and its inbox are only read. Three things differ from the real one: the
+undo history starts empty, an agent's `working` line is left out, and the runtime
+is the CLI's, not the daemon's. Assets are not copied: the copy reads each from
+the real daemon when the page asks for it (`App::copy_of`).
+
+At an address everything is real and stays. The addresses of the person's own
+daemon (the one in use, port 7878, the saved and the trusted one) are refused,
+because a click there would be the person's. To film an old version of jelly
+itself, run that build's `serve --temp` and film its address.
+
+**The film.** Mouse, touch and keys are DevTools input events, so the page gets
+trusted ones. `assets/film.js` runs in the page to find parts and read checks; it
+changes nothing but scroll and focus. `Page.startScreencast` sends a picture only
+when something changed, with its time; each is held until the next. Its
+`everyNthFrame` stays unset, because it can leave out the last change before a
+pause, and a screenshot is added at the start and once the checks are decided, so
+the film ends on what was checked. The pointer, and the name of a key or a
+reload, are drawn on the pictures afterwards: the filmed page has nothing in it
+to notice.
+
+**The video** is VP9 in WebM. The browser that took the pictures encodes them
+(`VideoEncoder`, in `assets/film-encode.js`) and `src/server/webm.rs` writes the
+file, so a film needs no ffmpeg and comes out the same on every machine. VP9 and
+not H.264, because builds of Chromium without licensed codecs lack H.264.
+
+**Limits.** 60 s of film, 5 s for a part to be ready, 8 s for the page to answer,
+90 s to encode. A film holds one browser slot for as long as it lasts.
 
 ## Upgrading a home
 

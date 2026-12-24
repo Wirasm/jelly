@@ -20,6 +20,7 @@ mod verbs;
 
 use clap::{CommandFactory, FromArgMatches};
 use cli::{Cli, Cmd, SequenceToken};
+use server::film;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, IsTerminal, Read, Write};
@@ -80,6 +81,15 @@ fn main() -> ExitCode {
             }
         }
     }
+    if let (Cmd::Film { steps, .. }, Some(m)) = (&mut cli.cmd, matches.subcommand_matches("film")) {
+        match film_steps(m) {
+            Ok(s) => *steps = s,
+            Err(e) => {
+                eprintln!("jelly: {e}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(CommandError::Output(e)) if e.kind() == std::io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
@@ -90,26 +100,60 @@ fn main() -> ExitCode {
     }
 }
 
-/// `jelly try`'s steps in the order they were given, which separate flags lose.
+/// The values of these flags in the order they were given, which separate flags lose.
+fn in_order<'a>(m: &clap::ArgMatches, flags: &[&'a str]) -> Vec<(&'a str, String)> {
+    let mut steps: Vec<(usize, &str, String)> = flags.iter().filter_map(|flag| Some((flag, m.get_many::<String>(flag)?.zip(m.indices_of(flag)?))))
+        .flat_map(|(flag, given)| given.map(|(value, i)| (i, *flag, value.clone()))).collect();
+    steps.sort_by_key(|s| s.0);
+    steps.into_iter().map(|(_, flag, value)| (flag, value)).collect()
+}
+
+/// The two halves of a step's `SELECTOR=VALUE`.
+fn halves<'a>(flag: &str, value: &'a str, wants: &str, example: &str) -> Result<(&'a str, &'a str), String> {
+    split_target(value).ok_or_else(|| format!("--{flag} wants SELECTOR={wants}, e.g. \"{example}\""))
+}
+
+/// `jelly try`'s steps.
 fn try_steps(m: &clap::ArgMatches) -> Result<Vec<Value>, String> {
-    let mut steps: Vec<(usize, Value)> = Vec::new();
-    for (flag, field) in [("click", ""), ("type_", "text"), ("press", "key")] {
-        let (Some(values), Some(at)) = (m.get_many::<String>(flag), m.indices_of(flag)) else { continue };
-        for (value, i) in values.zip(at) {
-            let step = if field.is_empty() {
-                json!({"do": "click", "at": value})
-            } else {
-                let (sel, rest) = split_target(value).ok_or_else(|| format!("--{} wants SELECTOR={}, e.g. \"#title={}\"", flag.trim_end_matches('_'), field.to_uppercase(), if field == "key" { "Enter" } else { "Buy milk" }))?;
-                json!({"do": flag.trim_end_matches('_'), "at": sel, field: rest})
-            };
-            steps.push((i, step));
-        }
-    }
+    let steps = in_order(m, &["click", "type_", "press"]).into_iter().map(|(flag, value)| Ok(match flag {
+        "click" => json!({"do": "click", "at": value}),
+        "type_" => { let (at, text) = halves("type", &value, "TEXT", "#title=Buy milk")?; json!({"do": "type", "at": at, "text": text}) }
+        _ => { let (at, key) = halves("press", &value, "KEY", "#title=Enter")?; json!({"do": "press", "at": at, "key": key}) }
+    })).collect::<Result<Vec<Value>, String>>()?;
     if steps.is_empty() {
         return Err("give jelly try at least one --click, --type or --press".into());
     }
-    steps.sort_by_key(|(i, _)| *i);
-    Ok(steps.into_iter().map(|(_, s)| s).collect())
+    Ok(steps)
+}
+
+/// `jelly film`'s steps.
+fn film_steps(m: &clap::ArgMatches) -> Result<Vec<film::Step>, String> {
+    use film::{Key, Step};
+    in_order(m, &["click", "type_", "write", "press", "drag", "wait", "reload"]).into_iter().map(|(flag, value)| Ok(match flag {
+        "click" => Step::Click(value.as_str().into()),
+        "type_" => { let (at, text) = halves("type", &value, "TEXT", "#title=Buy milk")?; Step::Type(at.into(), text.into()) }
+        "write" => Step::Write(value),
+        "press" => { let (at, key) = halves("press", &value, "KEY", "#title=Enter")?; Step::Press(at.into(), Key::named(key)?) }
+        "drag" => { let (from, to) = halves("drag", &value, "SELECTOR", "#card=#done")?; Step::Drag(from.into(), to.into()) }
+        "wait" => Step::Wait(value.parse().ok().and_then(|s| std::time::Duration::try_from_secs_f64(s).ok()).ok_or_else(|| format!("--wait wants seconds, e.g. 0.5, not {value:?}"))?),
+        _ => Step::Reload,
+    })).collect()
+}
+
+/// Refuses to film the person's own jellies in place: a film presses things as
+/// the person, and at an address what it does stays. By name it films a copy.
+fn not_the_persons(page: &str, daemon: &str) -> Result<(), String> {
+    let place = |address: &str| {
+        let url = url::Url::parse(address).ok()?;
+        let host = if startup::away(address) { url.host_str()?.to_string() } else { "this machine".into() };
+        Some((host, url.port_or_known_default()))
+    };
+    let home = default_home()?;
+    let theirs = [Some(daemon.to_string()), Some(startup::DEFAULT_URL.into()), address::read(&home).ok().flatten(), trust::read(&home).ok().flatten()];
+    if theirs.iter().flatten().any(|t| place(t) == place(page)) {
+        return Err(format!("{page} is the person's own daemon, where the film's clicks would count as theirs. Give the jelly's name instead: it is filmed on a copy"));
+    }
+    Ok(())
 }
 
 /// Splits `SELECTOR=VALUE` at the first `=` outside brackets, so `[name=q]=hi` works.
@@ -857,16 +901,56 @@ fn run_with_start(mut cli: Cli, start: impl FnOnce(&str, bool) -> Result<(), Str
             if width < 500 {
                 return Err("the browser cannot open a window narrower than 500px".into());
             }
-            let name = name.unwrap_or_else(|| capture_name(&url));
-            if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.') {
-                return Err(format!("{name:?} is not a file name: use letters, digits, `-`, `_` and `.`").into());
-            }
-            std::fs::create_dir_all(&out).map_err(|e| format!("could not make {}: {e}", out.display()))?;
+            let name = out_name(&out, name.unwrap_or_else(|| capture_name(&url)))?;
             let (png, html) = (out.join(format!("{name}.png")), out.join(format!("{name}.html")));
             let rt = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
             let page = rt.block_on(server::capture(&url, width, &png))?;
             std::fs::write(&html, &page).map_err(|e| format!("could not write {}: {e}", html.display()))?;
             output(format_args!("png      {}\nhtml     {} ({} KB)\n", png.display(), html.display(), page.len().div_ceil(1024)))?;
+            Ok(())
+        }
+        Cmd::Film { page, shows, hides, out, name, width, steps, .. } => {
+            let check = |shows: bool| move |s: &String| {
+                let (at, text) = split_target(s).map_or((s.as_str(), None), |(at, text)| (at, Some(text.to_string())));
+                film::Check { shows, at: at.into(), text }
+            };
+            let checks: Vec<film::Check> = shows.iter().map(check(true)).chain(hides.iter().map(check(false))).collect();
+            if checks.is_empty() {
+                return Err("give jelly film at least one --shows or --hides: without a check at the end a film proves nothing".into());
+            }
+            if width < 200 {
+                return Err("a window narrower than 200px shows no page".into());
+            }
+            let address = page.starts_with("http://") || page.starts_with("https://");
+            let jelly = if address { not_the_persons(&page, &cli.url)?; None } else { Some(id(&page)?) };
+            if jelly.as_deref() == Some(store::PAGE) {
+                return Err("the jelly page is about every jelly, so it has no copy to film; film one jelly".into());
+            }
+            let name = out_name(&out, name.unwrap_or_else(|| match &jelly {
+                Some(id) => id.rsplit(':').next().unwrap_or(id).to_string(),
+                None => capture_name(&page),
+            }))?;
+            let file = format!("{name}.webm");
+            let path = out.join(&file);
+            let rt = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
+            let ended = match &jelly {
+                Some(id) => {
+                    let copy = film::Copy::of(&cli.url, id)?;
+                    rt.block_on(copy.during(async |url| film::film(&format!("{url}/j/{id}/"), width, &steps, &checks, &path).await))?
+                }
+                None => rt.block_on(film::film(&page, width, &steps, &checks, &path))?,
+            };
+            let (ok, why) = (ended.why.is_none(), ended.why.unwrap_or_default());
+            if json {
+                print(json!({"ok": ok, "why": why, "film": file, "path": path, "seconds": ended.seconds, "dialogs": ended.dialogs, "errors": ended.errors}))?;
+            } else {
+                let mut said = if ok { format!("passed   {} step{}, {} check{}\n", steps.len(), if steps.len() == 1 { "" } else { "s" }, checks.len(), if checks.len() == 1 { "" } else { "s" }) } else { format!("failed   {why}\n") };
+                for e in &ended.errors { said += &format!("error    {e}\n"); }
+                for d in &ended.dialogs { said += &format!("dialog   {d}\n"); }
+                output(format_args!("{said}film     {} · {:.1} s\n", path.display(), ended.seconds))?;
+            }
+            // Not 1: a script must tell a film that failed from no film.
+            if !ok { std::process::exit(3); }
             Ok(())
         }
         Cmd::Asset { name, files, rm: true } => {
@@ -1347,6 +1431,15 @@ fn report_line(ev: &Value) -> String {
     format!("{} v{}: {what}{changed} · since seq:{}", s(&ev["jelly"]), ev["version"], ev["seq"])
 }
 
+/// `name` as the name of a file to write into the folder `out`, which is made if missing.
+fn out_name(out: &Path, name: String) -> Result<String, String> {
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.') {
+        return Err(format!("{name:?} is not a file name: use letters, digits, `-`, `_` and `.`"));
+    }
+    std::fs::create_dir_all(out).map_err(|e| format!("could not make {}: {e}", out.display()))?;
+    Ok(name)
+}
+
 /// A file name for a captured page, from its address: `localhost-3000-settings-billing`.
 fn capture_name(url: &str) -> String {
     let rest = url.split_once("://").map_or(url, |(_, r)| r);
@@ -1618,6 +1711,16 @@ mod tests {
             json!({"do": "press", "at": "#q", "key": "Enter"}),
             json!({"do": "click", "at": "#b"}),
         ]);
+    }
+
+    #[test]
+    fn film_steps_keep_their_order_and_a_reload_its_place() {
+        use clap::CommandFactory;
+        let m = super::Cli::command().get_matches_from(["jelly", "film", "x", "--reload", "--click", "#a@3,4", "--write", "-b", "--reload", "--drag", "[a=b]=#c", "--wait", "0.5", "--press", "body=Enter", "--shows", "#a", "--out", "."]);
+        let steps: Vec<String> = super::film_steps(m.subcommand_matches("film").unwrap()).unwrap().iter().map(|s| s.to_string()).collect();
+        assert_eq!(steps, ["reload", "click #a@3,4", "write \"-b\"", "reload", "drag [a=b] to #c", "wait 0.5", "press body Enter"]);
+        let m = super::Cli::command().get_matches_from(["jelly", "film", "x", "--press", "#a=Entr", "--shows", "#a", "--out", "."]);
+        assert!(super::film_steps(m.subcommand_matches("film").unwrap()).unwrap_err().contains("\"Entr\" is not a key"));
     }
 
     #[test]
