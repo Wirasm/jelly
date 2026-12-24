@@ -27,12 +27,14 @@ mod ask;
 mod browser;
 mod export;
 mod feed;
+pub(crate) mod film;
 mod hear;
 mod look;
 pub(crate) use look::capture;
 mod share;
 mod update;
 mod wake;
+mod webm;
 
 pub(crate) use ask::AskAnchor;
 use ask::*;
@@ -88,6 +90,9 @@ struct App {
     update: Mutex<update::Status>,
     /// Held while a verb runs: verbs run one at a time.
     verbs: Mutex<()>,
+    /// Set in the copy `jelly film` films: the daemon it was made of, whose
+    /// assets it shows.
+    copy_of: Option<String>,
 }
 type Shared = Arc<App>;
 
@@ -103,6 +108,11 @@ struct Open {
 }
 
 impl App {
+    fn new(store: Store) -> App {
+        let (events, _) = broadcast::channel(1024);
+        App { store: Mutex::new(store), events, screens: Mutex::default(), trials: Mutex::default(), probes: Mutex::default(), shares: Mutex::default(), sharing: Default::default(), open: Mutex::default(), feeds: Mutex::default(), update: Mutex::default(), verbs: Mutex::default(), copy_of: None }
+    }
+
     /// How many browser pages have this jelly in front of someone right now.
     /// The jelly page counts for every jelly: it shows them all.
     fn visible(&self, name: &str) -> usize {
@@ -278,8 +288,7 @@ pub async fn serve(store: Store, listener: tokio::net::TcpListener, note: Option
     if page.view != PAGE_VIEW || page.verbs != PAGE_VERBS {
         store.shape(PAGE, Some(PAGE_VIEW.into()), Some(PAGE_VERBS.into()), None, "jelly").map_err(|e| std::io::Error::other(e.to_string()))?;
     }
-    let (tx, _) = broadcast::channel(1024);
-    let app: Shared = Arc::new(App { store: Mutex::new(store), events: tx, screens: Mutex::default(), trials: Mutex::default(), probes: Mutex::default(), shares: Mutex::default(), sharing: Default::default(), open: Mutex::default(), feeds: Mutex::default(), update: Mutex::default(), verbs: Mutex::default() });
+    let app: Shared = Arc::new(App::new(store));
     share::resume(&app);
     feed::start(app.clone());
     wake::start(&app);
@@ -886,7 +895,10 @@ async fn asset(State(app): State<Shared>, Path((name, file)): Path<(String, Stri
     let kind = if file.to_ascii_lowercase().ends_with(".html") { "text/html; charset=utf-8" } else { content_type(&file) };
     match tokio::fs::read(dir.join(&file)).await {
         Ok(bytes) => ([(header::CONTENT_TYPE, kind)], bytes).into_response(),
-        Err(_) => StatusCode::NOT_FOUND.into_response(),
+        Err(_) => match &app.copy_of {
+            Some(from) => film::original_asset(from, &name, &file).await.map(|bytes| ([(header::CONTENT_TYPE, kind)], bytes).into_response()),
+            None => None,
+        }.unwrap_or_else(|| StatusCode::NOT_FOUND.into_response()),
     }
 }
 
@@ -1040,7 +1052,7 @@ mod tests {
     fn app() -> (tempfile::TempDir, Shared) {
         let dir = tempfile::tempdir().unwrap();
         let (events, _) = broadcast::channel(32);
-        let app = Arc::new(App { store: Mutex::new(Store::open(dir.path()).unwrap()), events, screens: Mutex::default(), trials: Mutex::default(), probes: Mutex::default(), shares: Mutex::default(), sharing: Default::default(), open: Mutex::default(), feeds: Mutex::default(), update: Mutex::default(), verbs: Mutex::default() });
+        let app = Arc::new(App { events, ..App::new(Store::open(dir.path()).unwrap()) });
         (dir, app)
     }
 
@@ -1487,7 +1499,7 @@ mod tests {
         assert!(serde_json::from_value::<Screen>(json!({"text": "tokenless", "width":1280, "height":900, "version":1})).is_err());
         let dir = app.store.lock().unwrap().home().to_path_buf();
         let (events, _) = broadcast::channel(32);
-        let restarted = Arc::new(App { store: Mutex::new(Store::open(&dir).unwrap()), events, screens: Mutex::default(), trials: Mutex::default(), probes: Mutex::default(), shares: Mutex::default(), sharing: Default::default(), open: Mutex::default(), feeds: Mutex::default(), update: Mutex::default(), verbs: Mutex::default() });
+        let restarted = Arc::new(App { events, ..App::new(Store::open(&dir).unwrap()) });
         let previous = owner(&app, "test:x").await;
         let current = owner(&restarted, "test:x").await;
         assert!(post(&restarted, snapshot(&previous, "OLD PAGE", 1)).await.is_err());

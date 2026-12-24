@@ -249,11 +249,8 @@ async fn drive(cdp: &mut Devtools, url: &str, png: Option<Shot<'_>>, ask: Option
     let Some(script) = ask else { return Ok(None) };
     // The script may fetch, and a stopped clock would hold its answers back.
     cdp.call("Emulation.setVirtualTimePolicy", json!({ "policy": "advance" })).await?;
-    let said = cdp.call("Runtime.evaluate", json!({ "expression": script, "awaitPromise": true, "returnByValue": true })).await?;
-    if let Some(e) = said.get("exceptionDetails") {
-        return Err(format!("the page could not be read: {}", e["exception"]["description"].as_str().or(e["text"].as_str()).unwrap_or("its script failed")));
-    }
-    Ok(said["result"]["value"].as_str().map(String::from))
+    let said = cdp.eval(script).await.map_err(|e| format!("the page could not be read: {e}"))?;
+    Ok(said.as_str().map(String::from))
 }
 
 const BUDGET_SPENT: &str = "Emulation.virtualTimeBudgetExpired";

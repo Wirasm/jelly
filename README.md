@@ -23,6 +23,10 @@ it in their browser while it runs, and you keep changing it.
   "#title=Tea"` clicks and types in a real browser and prints the verbs that ran,
   what they changed and what the page shows after. Nothing is saved or recorded
   as the person.
+- **You can prove that it works.** `jelly film` uses a jelly, or your product at
+  its address, with a real mouse or finger, records a video and ends in checks
+  that decide pass or fail. The same film failing on the version before is the
+  proof the person can judge without reading code.
 - **You hear exactly what they did.** State changes only through verbs, so every
   click reaches you as an event: which verb, which arguments, who, and the
   element they clicked. Comments are pinned to elements. Answers name the option
@@ -128,6 +132,7 @@ jelly look plan                            # desktop and phone: outline, problem
 jelly look plan --at "#chart"              # a close look at one part, at full size
 jelly capture http://localhost:3000 --out /tmp/shots   # the running product's page as a png and one HTML file, to build a mock from
 jelly try plan --click "#add" --type "#title=Tea" --click "#save"     # use it; nothing is saved
+jelly film plan --click "#add" --reload --shows "#items=Tea" --out /tmp/films   # a video of it being used, ending in a check: proof for a review
 jelly show plan                           # when they ask to see it: opens it full size on their screen
 jelly ask plan "Which layout?" --option dense="Dense" --option roomy="Roomy" \
   --recommend roomy --why "Easier to scan on a phone" --at "#grid"

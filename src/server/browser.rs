@@ -109,6 +109,33 @@ pub(super) struct Devtools {
     session: Option<String>,
     /// Events that came while waiting for an answer, by method.
     events: Vec<String>,
+    /// When to give up on an answer. Without it only the limit of `with_browser` holds.
+    pub(super) patience: Option<Instant>,
+    /// Where the pictures of a screencast go, once there is one.
+    pub(super) reel: Option<Reel>,
+    /// Dialogs the page opened: `alert "Saved"`. An open one stops the page, so
+    /// each is answered at once: OK to a confirm, Cancel to a prompt.
+    pub(super) dialogs: Vec<String>,
+    /// What the page threw, once `Runtime.enable` was called.
+    pub(super) errors: Vec<String>,
+}
+
+/// The pictures of a screencast, on disk: when each was on screen, in seconds
+/// since 1970, and its file.
+pub(super) struct Reel {
+    pub(super) dir: std::path::PathBuf,
+    pub(super) frames: Vec<(f64, std::path::PathBuf)>,
+}
+
+impl Reel {
+    pub(super) fn add(&mut self, at: f64, base64: &str) -> Result<(), String> {
+        use base64::Engine as _;
+        let bytes = base64::engine::general_purpose::STANDARD.decode(base64).map_err(|e| format!("unreadable picture from the browser: {e}"))?;
+        let path = self.dir.join(format!("{:05}.jpg", self.frames.len()));
+        std::fs::write(&path, bytes).map_err(|e| format!("could not write {}: {e}", path.display()))?;
+        self.frames.push((at, path));
+        Ok(())
+    }
 }
 
 impl Devtools {
@@ -126,11 +153,22 @@ impl Devtools {
         };
         let mut cdp = Devtools::connect(&socket).await?;
         let targets = cdp.call("Target.getTargets", json!({})).await?;
-        let page = targets["targetInfos"].as_array().into_iter().flatten().find(|t| t["type"] == "page")
-            .and_then(|t| t["targetId"].as_str()).ok_or("the browser opened no page")?.to_string();
-        let attached = cdp.call("Target.attachToTarget", json!({ "targetId": page, "flatten": true })).await?;
-        cdp.session = attached["sessionId"].as_str().map(String::from);
+        let page = targets["targetInfos"].as_array().into_iter().flatten().find(|t| t["type"] == "page").ok_or("the browser opened no page")?;
+        cdp.attach(&page["targetId"]).await?;
         Ok(cdp)
+    }
+
+    async fn attach(&mut self, page: &Value) -> Result<(), String> {
+        let attached = self.call("Target.attachToTarget", json!({ "targetId": page, "flatten": true })).await?;
+        self.session = attached["sessionId"].as_str().map(String::from);
+        Ok(())
+    }
+
+    /// Opens a second page and drives that one from here on.
+    pub(super) async fn new_page(&mut self, url: &str) -> Result<(), String> {
+        self.session = None;
+        let page = self.call("Target.createTarget", json!({ "url": url })).await?;
+        self.attach(&page["targetId"]).await
     }
 
     async fn connect(socket: &str) -> Result<Self, String> {
@@ -138,24 +176,43 @@ impl Devtools {
         let config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default().max_message_size(None).max_frame_size(None);
         let (ws, _) = tokio_tungstenite::connect_async_with_config(socket, Some(config), false).await
             .map_err(|e| format!("could not reach the browser: {e}"))?;
-        Ok(Devtools { ws, id: 0, session: None, events: Vec::new() })
+        Ok(Devtools { ws, id: 0, session: None, events: Vec::new(), patience: None, reel: None, dialogs: Vec::new(), errors: Vec::new() })
     }
 
-    /// Sends one command and waits for its answer.
-    pub(super) async fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
+    async fn send(&mut self, method: &str, params: Value) -> Result<u64, String> {
         use futures_util::SinkExt;
         self.id += 1;
         let mut msg = json!({ "id": self.id, "method": method, "params": params });
         if let Some(s) = &self.session { msg["sessionId"] = json!(s); }
         self.ws.send(tokio_tungstenite::tungstenite::Message::text(msg.to_string())).await.map_err(|e| format!("lost the browser: {e}"))?;
+        Ok(self.id)
+    }
+
+    /// Sends one command and waits for its answer.
+    pub(super) async fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
+        let id = self.send(method, params).await?;
         loop {
             let m = self.next().await?;
-            if m["id"] == self.id {
+            if m["id"] == id {
                 if let Some(e) = m.get("error") { return Err(format!("the browser refused {method}: {}", e["message"])); }
                 return Ok(m["result"].clone());
             }
             if let Some(event) = m["method"].as_str() { self.events.push(event.into()); }
         }
+    }
+
+    /// What a script in the page gives, waiting for it when it is a promise.
+    pub(super) async fn eval(&mut self, script: &str) -> Result<Value, String> {
+        let said = self.call("Runtime.evaluate", json!({ "expression": script, "awaitPromise": true, "returnByValue": true })).await?;
+        if let Some(e) = said.get("exceptionDetails") {
+            return Err(thrown(e).unwrap_or_else(|| "its script failed".into()));
+        }
+        Ok(said["result"]["value"].clone())
+    }
+
+    /// Forgets the events that came, so `event` waits for a new one.
+    pub(super) fn forget(&mut self) {
+        self.events.clear();
     }
 
     /// Waits for the event `method`, or takes it if it already came.
@@ -168,14 +225,36 @@ impl Devtools {
         Ok(())
     }
 
+    /// Lets the page run for this long, and takes what it sends meanwhile.
+    pub(super) async fn run(&mut self, time: Duration) -> Result<(), String> {
+        let until = Instant::now() + time;
+        while let Some(m) = self.read(Some(until)).await? {
+            if let Some(event) = m["method"].as_str() { self.events.push(event.into()); }
+        }
+        Ok(())
+    }
+
     /// The next message from the browser: an answer or an event.
     async fn next(&mut self) -> Result<Value, String> {
+        self.read(self.patience).await?.ok_or_else(|| "the page did not answer in time".into())
+    }
+
+    /// The next message, or `None` when none came by `until`. Only the wait for
+    /// it is ever cut short, so no picture is lost halfway.
+    async fn read(&mut self, until: Option<Instant>) -> Result<Option<Value>, String> {
         use tokio_tungstenite::tungstenite::Message;
         loop {
-            match self.ws.next().await {
+            let message = match until {
+                Some(until) => match tokio::time::timeout_at(until, self.ws.next()).await {
+                    Ok(message) => message,
+                    Err(_) => return Ok(None),
+                },
+                None => self.ws.next().await,
+            };
+            match message {
                 Some(Ok(Message::Text(t))) => {
                     let m: Value = serde_json::from_str(t.as_str()).map_err(|e| format!("unreadable message from the browser: {e}"))?;
-                    return Ok(m);
+                    if !self.take(&m).await? { return Ok(Some(m)); }
                 }
                 Some(Ok(_)) => {}
                 Some(Err(e)) => return Err(format!("lost the browser: {e}")),
@@ -183,4 +262,36 @@ impl Devtools {
             }
         }
     }
+
+    /// Deals with what cannot wait for whoever reads next: a picture, which the
+    /// browser wants acknowledged before it sends more, and a dialog.
+    async fn take(&mut self, m: &Value) -> Result<bool, String> {
+        let p = &m["params"];
+        match m["method"].as_str() {
+            Some("Page.screencastFrame") => {
+                if let Some(reel) = &mut self.reel {
+                    reel.add(p["metadata"]["timestamp"].as_f64().unwrap_or_else(|| now_ms() as f64 / 1000.0), p["data"].as_str().unwrap_or_default())?;
+                }
+                self.send("Page.screencastFrameAck", json!({ "sessionId": p["sessionId"] })).await?;
+            }
+            Some("Page.javascriptDialogOpening") => {
+                let kind = p["type"].as_str().unwrap_or("dialog");
+                let said = match kind { "confirm" => ", answered OK", "prompt" => ", cancelled", _ => "" };
+                if self.dialogs.len() < 10 { self.dialogs.push(format!("{kind} {:?}{said}", clip(p["message"].as_str().unwrap_or(""), 200))); }
+                self.send("Page.handleJavaScriptDialog", json!({ "accept": kind != "prompt" })).await?;
+            }
+            Some("Runtime.exceptionThrown") => {
+                let error = clip(&thrown(&p["exceptionDetails"]).unwrap_or_default(), 300);
+                if self.errors.len() < 10 && !error.is_empty() && !self.errors.contains(&error) { self.errors.push(error); }
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+}
+
+/// The first line of what a page threw.
+fn thrown(e: &Value) -> Option<String> {
+    let said = e["exception"]["description"].as_str().or(e["exception"]["value"].as_str()).or(e["text"].as_str())?;
+    said.lines().next().map(String::from)
 }
