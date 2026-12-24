@@ -261,6 +261,30 @@ your view draws them (`data-ask`) with everything an option carries: `a.options[
 as a plan that asks in rounds and keeps what was decided. An ask you added with
 `jelly ask plan "…"` stays through new rounds.
 
+### Walk them through it
+
+When a page takes explaining, do not write the explanation above it: point at
+each part and say it there.
+
+```bash
+jelly ask plan "The plan in a minute" --step "#lead|We can ship on Friday, without login." \
+  --step "#login|This is why: it fails in Safari." --step "#risk|This is what I am least sure of."
+```
+
+They start it from the stack of questions, and read or listen while each part
+lights up. Three to six steps, one or two spoken sentences each, in the order
+you would show it to someone at your desk; say what the page does not.
+Getting to the end answers the ask with `seen`. They can stop at any step and
+say something: you hear it as a comment on that part, `said at step 2 of
+walkthrough a1`. `jelly look` marks a step whose part is not on the page.
+
+### What they already decided
+
+`jelly decided` lists every answered ask in this project, newest first, with the
+option picked and their words. Read it before you ask: a question they have
+answered costs them more than the one you save by guessing right. It covers
+jellies that still exist.
+
 ## Hear the person
 
 ```bash
@@ -273,6 +297,29 @@ jelly hear --wait plan              # returns when they press Send in plan: they
 jelly hear --wait plan --every --since seq:42 --timeout 60 --json   # returns on the first change by anyone but you
 jelly hear --wake plan              # Codex: returns at once; their Send starts your next turn
 ```
+
+**They change the page themselves.** In comment mode a person can rewrite a text,
+drag a part elsewhere, resize it, remove it or draw on it, in any jelly, with
+nothing for you to build. Each is a comment that says what they did, marked
+`by hand`:
+
+```
+plan: commented c4 on #cta "Buy": Moved it before "Reviews" (#reviews) · by hand (move)
+plan: commented c5 on #lead "Old title": Rewrote "Old title" as "New title" · by hand (write)
+plan: commented c6 on #login "Login": put this under [2] and make it smaller · [2] is #risk "Risks"
+```
+
+- The page already shows it, to everyone and in `jelly look`, but your view does
+  not have it. Put it in the source (or in the state, when the text comes from
+  there), `jelly shape`, then `jelly reply plan c4 "In the view now." --resolve`.
+  In that order: resolving first shows the old page again.
+- It is a decision about that part, not a hint. Keep their exact words. Ask what
+  follows from it: a renamed button is usually renamed in the code too.
+- When you think it is wrong, reply with why and leave it open. Do not resolve
+  it to make it go away.
+- A drawing is in the png: `jelly look plan --at "#login"`.
+- `[2]` in a comment is another part they clicked while writing or talking.
+  Spoken text can hold a misheard word; the parts are exact.
 
 Correct a wrong reply with `--edit` rather than a second reply, so the person
 reads one answer. `--edit` and `unreply` reach the last reply on that thread

@@ -1,0 +1,108 @@
+// A walkthrough: the agent points at one part of the view at a time and says
+// something about it. It is a seen ask with `steps` ({ at: selector, say }), so
+// it waits on the person and reaches them as any ask does, and getting to the end
+// answers it. At any step the person can say something; that is a comment on the
+// step's part, with `anchor.walk` naming the ask and the step.
+//
+// The runtime calls this with the parts of itself it needs (see `walk` there).
+(({ ui, isOurs, compose, may, closePop }) => {
+  // Only voices on this machine: another would send the words to a server.
+  const synth = window.speechSynthesis;
+  const voice = () => {
+    const local = (synth?.getVoices() || []).filter((v) => v.localService);
+    const want = (document.documentElement.lang || navigator.language).toLowerCase(), base = want.split("-")[0];
+    return local.find((v) => v.lang.toLowerCase() === want) || local.find((v) => v.lang.toLowerCase().split("-")[0] === base);
+  };
+  synth?.getVoices(); // Chrome loads them on the first call
+  let now = null; // { ask, i, aloud, card, light }
+  let turn = 0;
+  const partOf = (step) => { try { const el = document.querySelector(step.at); return el && !isOurs(el) && el.getClientRects().length ? el : null; } catch { return null; } };
+
+  function start(ask, aloud) {
+    end();
+    closePop();
+    const light = Object.assign(document.createElement("div"), { className: "jf-light" });
+    const card = Object.assign(document.createElement("div"), { className: "jf-walk" });
+    card.setAttribute("role", "dialog");
+    card.setAttribute("aria-label", ask.title);
+    card.innerHTML = `<div class="jf-walk-say" aria-live="polite"></div><div class="jf-row"><span class="jf-walk-at"></span>
+      ${may.act ? '<button data-go="say">Say something</button>' : ""}<button data-go="back">Back</button><button class="jf-send" data-go="next"></button><button data-go="end" aria-label="Close the walkthrough">✕</button></div>`;
+    card.onclick = (e) => { const go = e.target.closest("[data-go]")?.dataset.go; if (go) ({ say, back: () => step(-1), next: () => step(1), end })[go](); };
+    ui().append(light, card);
+    now = { ask, i: 0, aloud, card, light };
+    show();
+  }
+  function end() {
+    turn++;
+    synth?.cancel();
+    now?.card.remove();
+    now?.light.remove();
+    now = null;
+  }
+  function step(by) {
+    const { ask, i } = now;
+    if (i + by >= ask.steps.length) {
+      end();
+      if (may.act && !ask.answer) jelly.person.answer(ask.id, {}).catch(console.error);
+      return;
+    }
+    now.i = Math.max(0, i + by);
+    show();
+  }
+  function show() {
+    const { ask, i, aloud, card } = now, s = ask.steps[i], el = partOf(s), mine = ++turn;
+    card.querySelector(".jf-walk-say").textContent = s.say;
+    card.querySelector(".jf-walk-at").textContent = `${i + 1} of ${ask.steps.length}`;
+    card.querySelector('[data-go="back"]').disabled = i === 0;
+    const next = card.querySelector('[data-go="next"]');
+    next.textContent = i + 1 === ask.steps.length ? "Done" : "Next";
+    next.focus({ preventScroll: true });
+    el?.scrollIntoView({ block: el.getBoundingClientRect().height > innerHeight * 0.6 ? "start" : "center" });
+    place();
+    synth?.cancel();
+    if (!aloud) return;
+    const u = new SpeechSynthesisUtterance(s.say);
+    u.voice = voice();
+    if (u.voice) u.lang = u.voice.lang;
+    // Goes on by itself, but the last step waits: Done is the person's to press.
+    u.onend = () => setTimeout(() => { if (turn === mine && now && now.i + 1 < ask.steps.length) step(1); }, 500);
+    synth.speak(u);
+  }
+  /** Lights the step's part and sets the card below it, or above, or over the bottom of the page. */
+  function place() {
+    if (!now) return;
+    const { card, light } = now, el = partOf(now.ask.steps[now.i]);
+    const r = el?.getBoundingClientRect(), h = card.offsetHeight, w = card.offsetWidth, W = document.documentElement.clientWidth;
+    light.hidden = !r;
+    if (r) light.style.cssText = `left:${r.left - 6}px;top:${r.top - 6}px;width:${r.width + 12}px;height:${r.height + 12}px`;
+    const below = r && r.bottom + 14 + h < innerHeight, above = r && r.top - 14 - h > 0;
+    card.style.top = `${below ? r.bottom + 14 : above ? r.top - 14 - h : innerHeight - h - 12}px`;
+    card.style.left = `${Math.max(8, Math.min(r ? r.left : (W - w) / 2, W - w - 8))}px`;
+  }
+  function say() {
+    const { ask, i, aloud, card, light } = now, el = partOf(ask.steps[i]) || document.body, r = card.getBoundingClientRect();
+    turn++;
+    synth?.cancel();
+    card.hidden = light.hidden = true;
+    const here = now;
+    compose(el, r.left, Math.min(r.top, innerHeight - 220), { walk: { ask: ask.id, step: i + 1 } }, () => {
+      if (now !== here) return;
+      card.hidden = false;
+      // Aloud, it waits here: the person had something to say about this step.
+      now.aloud = false;
+      show();
+      now.aloud = aloud;
+    });
+  }
+  addEventListener("scroll", place, true);
+  addEventListener("resize", place);
+  addEventListener("keydown", (e) => {
+    if (!now || now.card.hidden || e.metaKey || e.ctrlKey || e.altKey) return;
+    const go = { ArrowRight: () => step(1), ArrowLeft: () => step(-1), Escape: end }[e.key];
+    if (!go) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    go();
+  }, true);
+  return { start, place, aloud: () => !!voice(), missing: (ask) => (ask.steps || []).filter((s) => !partOf(s)).map((s) => s.at) };
+})

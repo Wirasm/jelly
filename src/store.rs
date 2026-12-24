@@ -108,6 +108,10 @@ pub struct Ask {
     pub anchor: Value,
     #[serde(default)]
     pub options: Vec<AskOption>,
+    /// A walkthrough: what the agent points at and says, one part at a time.
+    /// Only a seen ask has them; getting to the end answers it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<WalkStep>,
     #[serde(default)]
     pub recommend: Option<String>,
     #[serde(default)]
@@ -127,6 +131,24 @@ pub struct Ask {
 /// page's header about the jelly as a whole.
 pub fn comment_place(anchor: &Value) -> &str {
     anchor["selector"].as_str().unwrap_or("the whole jelly")
+}
+
+/// What else a comment's anchor says, for agents: the other parts the person
+/// pointed at while they wrote or spoke (`[2]` in the text is the second), the
+/// change they made by hand, and the walkthrough step they stopped at.
+pub fn comment_detail(anchor: &Value) -> String {
+    let text = |v: &Value| v.as_str().unwrap_or("").to_string();
+    let mut out = String::new();
+    for (i, p) in anchor["points"].as_array().into_iter().flatten().enumerate() {
+        out += &format!(" · [{}] is {} {:?}", i + 2, text(&p["selector"]), text(&p["quote"]));
+    }
+    if let Some(kind) = anchor["hand"]["do"].as_str() {
+        out += &format!(" · by hand ({kind})");
+    }
+    if let Some(ask) = anchor["walk"]["ask"].as_str() {
+        out += &format!(" · said at step {} of walkthrough {ask}", anchor["walk"]["step"]);
+    }
+    out
 }
 
 impl Comment {
@@ -153,11 +175,18 @@ impl Ask {
     /// One line for agents, `a1 ask "Which order?" [a★/b] at #list`: `jelly look`
     /// and `jelly waiting` both use it. A seen ask shows `[seen]`.
     pub fn summary(&self) -> String {
-        let opts = if self.seen { "seen".into() } else {
+        let opts = if !self.steps.is_empty() { format!("walk, {} step{}", self.steps.len(), if self.steps.len() == 1 { "" } else { "s" }) } else if self.seen { "seen".into() } else {
             self.options.iter().map(|o| format!("{}{}", o.id, if self.recommend.as_deref() == Some(o.id.as_str()) { "★" } else { "" })).collect::<Vec<_>>().join("/")
         };
         format!("{} ask {:?}{}{}", self.id, self.title, if opts.is_empty() { String::new() } else { format!(" [{opts}]") }, self.anchor["selector"].as_str().map(|s| format!(" at {s}")).unwrap_or_default())
     }
+}
+
+/// One stop of a walkthrough: the element it is about, and what the agent says there.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct WalkStep {
+    pub at: String,
+    pub say: String,
 }
 
 /// One choice in an ask. Only `id` and `label` are needed; the rest is there
@@ -538,7 +567,7 @@ impl Event {
                 let seen = if pick.is_empty() && text.is_empty() { " → seen" } else { "" };
                 format!("answered {} {:?}{pick}{seen}{text}", s(&a["id"]), s(&a["title"]))
             }
-            EventKind::Comment if a["anchor"]["selector"].is_string() => format!("commented on {:?}: {}", s(&a["anchor"]["quote"]), clip(s(&a["text"]))),
+            EventKind::Comment if a["anchor"]["selector"].is_string() => format!("commented {} on {} {:?}: {}{}", s(&a["id"]), s(&a["anchor"]["selector"]), s(&a["anchor"]["quote"]), clip(s(&a["text"])), comment_detail(&a["anchor"])),
             EventKind::Comment => format!("commented on the whole jelly, not one part: {}", clip(s(&a["text"]))),
             EventKind::Reply if a["edited"] == Value::Bool(true) => format!("changed their reply on comment {}: {}", s(&a["id"]), clip(s(&a["text"]))),
             EventKind::Unreply => format!("took back their reply on comment {}: {}", s(&a["id"]), clip(s(&a["text"]))),
@@ -1853,6 +1882,14 @@ pub fn ask_item(spec: &Value, by: &str) -> Result<Ask, Error> {
     if seen && !options.is_empty() {
         return Err(Error::Invalid(format!("{title:?}: a seen ask has no options; the person answers \"seen\" or with words")));
     }
+    let steps: Vec<WalkStep> = serde_json::from_value(spec.get("steps").cloned().unwrap_or(Value::Array(vec![])))
+        .map_err(|e| Error::Invalid(format!("{title:?}: steps: {e}")))?;
+    if !steps.is_empty() && !seen {
+        return Err(Error::Invalid(format!("{title:?}: a walkthrough is a seen ask; put a question in an ask of its own")));
+    }
+    if let Some(i) = steps.iter().position(|s| s.at.trim().is_empty() || s.say.trim().is_empty()) {
+        return Err(Error::Invalid(format!("{title:?}: step {} needs a selector and something to say", i + 1)));
+    }
     let recommend = spec["recommend"].as_str().map(String::from);
     if let Some(r) = &recommend {
         if !ids.contains(r.as_str()) {
@@ -1874,6 +1911,7 @@ pub fn ask_item(spec: &Value, by: &str) -> Result<Ask, Error> {
         context: text("context"),
         anchor: spec.get("anchor").cloned().unwrap_or(Value::Null),
         options,
+        steps,
         recommend,
         why: text("why"),
         group: spec["group"].as_str().map(String::from),
@@ -2909,6 +2947,24 @@ mod tests {
         assert!(s.get("old").unwrap().archived, "a feed is not someone using the jelly");
         s.do_verb("old", "label", json!({"id": "a", "value": "x"}), "agent").unwrap();
         assert!(!s.get("old").unwrap().archived, "a change brings it back");
+    }
+
+    #[test]
+    fn a_change_by_hand_and_the_parts_pointed_at_reach_the_agent_in_one_line() {
+        let anchor = serde_json::json!({"selector": "#cta", "quote": "Buy", "points": [{"selector": "#risk", "quote": "Risks"}],
+            "hand": {"do": "move"}, "walk": {"ask": "a1", "step": 2}});
+        assert_eq!(comment_detail(&anchor), r##" · [2] is #risk "Risks" · by hand (move) · said at step 2 of walkthrough a1"##);
+        assert_eq!(comment_detail(&serde_json::json!({"selector": "#cta"})), "");
+        assert_eq!(comment_detail(&Value::Null), "");
+    }
+
+    #[test]
+    fn a_walkthrough_is_a_seen_ask_whose_every_step_says_something() {
+        let ask = |v| ask_item(&v, "agent").map_err(|e| e.to_string());
+        let steps = serde_json::json!([{"at": "#a", "say": "Here."}]);
+        assert_eq!(ask(serde_json::json!({"title": "T", "seen": true, "steps": steps})).unwrap().summary(), r#" ask "T" [walk, 1 step]"#);
+        assert!(ask(serde_json::json!({"title": "T", "steps": steps})).unwrap_err().contains("a walkthrough is a seen ask"));
+        assert!(ask(serde_json::json!({"title": "T", "seen": true, "steps": [{"at": "#a", "say": " "}]})).unwrap_err().contains("step 1 needs"));
     }
 
     #[test]

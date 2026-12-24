@@ -217,6 +217,37 @@ daemon's `--wake` task (`server/wake.rs`) follows the log from its end, woken by
 the live bus. The Pi extension (`assets/pi-extension.ts`) runs one
 `jelly hear --wait --json` at a time, each `--since` the Send the last returned.
 
+## Changes made by hand
+
+`assets/hands.js` lets a person change any view in comment mode, and
+`assets/walk.js` plays an agent's walkthrough. Each is one function expression
+that `server.rs` puts into `runtime.js` (`"__HANDS__"`, `"__WALK__"`), so it
+reaches shares with the rest of the runtime.
+
+A change made by hand is a comment. Its text says it in words, and
+`anchor.hand` holds it as data: `write`, `move`, `size`, `remove` or `draw`
+(the shapes are at the top of `hands.js`). There is no event kind, store field
+or relay operation for it. The view's source and the state stay as they are:
+each browser, and `jelly look`, plays the open ones over the view in the order
+they were made, again whenever the view draws a part anew. `anchor.hand.was` is
+the part's text without spaces when it was changed. A selector that is a path
+must still lead to that text, or the change is not played; an id is trusted.
+Resolving one that is on screen reloads the page to show the view without it.
+A second rewrite of one part replaces the first, from the view's own text.
+
+A link holder's anchor is not trusted: a text is only ever set as text, and
+numbers are read as numbers. Every change played has a pin, a removed part's on
+the part beside it, so nobody can alter a page without it showing.
+
+`anchor.points` are the other parts pointed at while writing: `[2]` in the text
+is the first of them. Talk turns speech into text with the browser's own model
+on this machine (`processLocally`); a browser that would send sound to a server
+gets no Talk button, and neither does a share link.
+
+A walkthrough is a seen ask with `steps` (`{at, say}`), so waiting, notifying
+and answering are an ask's. A comment made during one has
+`anchor.walk` (`{ask, step}`). It is spoken only by a voice on this machine.
+
 ## Which jelly is open
 
 The jelly page keeps the jelly it has open in its URL's fragment

@@ -49,7 +49,13 @@ fn with_css(script: &str) -> String {
 /// The runtime as browsers get it, and the one an exported file gets in its
 /// place: both carry the stylesheet, so a view, a shared page and an exported
 /// file all have it.
-static RUNTIME_JS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| with_css(include_str!("../assets/runtime.js")));
+static RUNTIME_JS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    // Each part is one function expression, called by the runtime with what it needs of it.
+    let part = |script: &str| script[script.find("((").expect("a part is a function in parentheses")..].trim_end().to_string();
+    with_css(include_str!("../assets/runtime.js"))
+        .replace("\"__HANDS__\"", &part(include_str!("../assets/hands.js")))
+        .replace("\"__WALK__\"", &part(include_str!("../assets/walk.js")))
+});
 static SNAPSHOT_JS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| with_css(include_str!("../assets/snapshot.js")));
 const PAGE_VIEW: &str = include_str!("../assets/page.html");
 const PAGE_VERBS: &str = include_str!("../assets/page.verbs.js");

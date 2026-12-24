@@ -629,7 +629,7 @@ pub(super) fn summary(app: &App, j: &crate::store::Jelly) -> String {
         line(&mut out, format!("answered {} {:?} → {pick}{}{}", a.id, a.title, if ans.text.is_empty() { String::new() } else { format!(" {:?}", ans.text) }, named(&ans.by)));
     }
     for f in j.comments.iter().filter(|f| !f.resolved) {
-        line(&mut out, format!("comment  {} on {}{}: {:?}{}", f.id, crate::store::comment_place(&f.anchor), named(&f.by), f.text, if f.replies.is_empty() { "" } else { " (thread)" }));
+        line(&mut out, format!("comment  {} on {}{}: {:?}{}", f.id, crate::store::comment_place(&f.anchor), named(&f.by), f.text, if f.replies.is_empty() { "" } else { " (thread)" }) + &crate::store::comment_detail(&f.anchor));
     }
     for e in &mine {
         line(&mut out, format!("person   {} {}{}", ago(e.at_ms), viewer(&e.by).map(|n| format!("{n} ")).unwrap_or_default(), e.describe()));
@@ -660,6 +660,7 @@ pub(super) fn screen_problems(sc: &Screen) -> Vec<String> {
     for e in &sc.errors { out.push(format!("error    {e}")); }
     for d in &sc.dialogs { out.push(format!("dialog   {d}")); }
     for a in &sc.asks {
+        for s in &a.lost_steps { out.push(format!("!        {} walks to {s}, which is not on the page; that step shows without its part", a.id)); }
         let why = match a.anchor {
             AskAnchor::Missing => "matches nothing on the page",
             AskAnchor::Invalid => "has invalid CSS selector syntax",

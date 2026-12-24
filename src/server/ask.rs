@@ -13,6 +13,9 @@ pub(crate) struct AskShown {
     /// The anchor's selector, "" without one.
     #[serde(default)]
     pub(super) at: String,
+    /// The selectors of a walkthrough's steps that match nothing the person can see.
+    #[serde(default)]
+    pub(super) lost_steps: Vec<String>,
 }
 
 /// Whether the element an ask is about is on the page.
