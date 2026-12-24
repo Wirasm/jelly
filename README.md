@@ -51,6 +51,11 @@ the slow way to do it.
   each gains and costs, and your recommendation. They tap one.
 - **They point instead of describing.** A comment goes on the element it is
   about. "This one" needs no explanation.
+- **They change it with their own hands.** In any jelly they can rewrite a line,
+  drag a part somewhere else, remove it, draw on it, or talk while clicking the
+  parts they mean. You hear exactly what changed; nothing has to be built for it.
+- **You can walk them through it.** Point at one part at a time and say why,
+  aloud if they like. They stop you at any step.
 - **They steer while you work.** A plan they can reorder or veto, a monitor with
   a stop button, a triage board they correct. You see each move as it happens.
 - **It is theirs.** It runs on their machine and stays there. Every change says
@@ -126,6 +131,8 @@ jelly try plan --click "#add" --type "#title=Tea" --click "#save"     # use it; 
 jelly show plan                           # when they ask to see it: opens it full size on their screen
 jelly ask plan "Which layout?" --option dense="Dense" --option roomy="Roomy" \
   --recommend roomy --why "Easier to scan on a phone" --at "#grid"
+jelly ask plan "The plan in a minute" --step "#lead|We ship Friday." --step "#risk|My one doubt."   # walk them through it
+jelly decided                             # what they already decided here; read it before you ask
 jelly hear                                # what they did since you last looked
 jelly show sketch.html                    # the same for one HTML file
 jelly hear --wait plan                    # block until they press Send; --every for any change

@@ -277,7 +277,7 @@ function render(state) {
 // What each step needs, as curves beside the rail: green once the need is met.
 function wire() {
   const box = $("track").getBoundingClientRect();
-  const at = (id) => { const r = document.querySelector(`#t-${CSS.escape(id)} .node`)?.getBoundingClientRect(); return r && { x: r.left - box.left - 2, y: r.top + r.height / 2 - box.top }; };
+  const at = (id) => { const r = document.querySelector(`#t-${CSS.escape(id)} .node`)?.getBoundingClientRect(); return r?.height && { x: r.left - box.left - 2, y: r.top + r.height / 2 - box.top }; };
   const all = steps();
   $("arcs").innerHTML = all.flatMap((s, i) => (s.needs || []).map((n) => {
     const d = byId(n), a = d && at(n), b = at(s.id);

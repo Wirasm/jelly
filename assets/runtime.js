@@ -38,7 +38,8 @@
 // with jelly.person.answer; jelly then leaves that ask to you.
 //
 // Comments anywhere: hold Option (Alt) and click any element, or press the
-// Comment button, to pin a comment to it. The agent gets a `comment` event that
+// Comment button, to pin a comment to it, point at more parts while writing or
+// talking, or change the part by hand (assets/hands.js). The agent gets a `comment` event that
 // names the element. Give elements an `id` so comments survive a shape.
 // Agents answer on the pin (`jelly reply`); the thread shows when you click it.
 //
@@ -395,9 +396,9 @@
     .jf-marker.agent { background: var(--jy-on); color: var(--jy-on-ink); }
     .jf-marker.ask { background: var(--jy-action); color: var(--jy-action-ink); border-radius: 50%; }
     .jf-marker.done { opacity: .55; }
-    .jf-pop { position: absolute; z-index: 2147483001; width: 260px; background: var(--jy-card); color: var(--jy-ink); border: 1px solid var(--jy-line-2); border-radius: 12px;
+    .jf-pop { position: absolute; z-index: 2147483001; width: 290px; box-sizing: border-box; background: var(--jy-card); color: var(--jy-ink); border: 1px solid var(--jy-line-2); border-radius: 12px;
       box-shadow: 0 18px 40px -18px var(--jy-shadow); padding: 8px; font: 12px var(--jy-font); }
-    .jf-pop .jf-on { font: 10px var(--jy-mono); color: var(--jy-muted); margin-bottom: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .jf-pop .jf-on { font: 10px var(--jy-mono); color: var(--jy-muted); margin: -8px -8px 0; padding: 8px 8px 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: move; touch-action: none; }
     .jf-pop textarea { width: 100%; box-sizing: border-box; min-height: 54px; font: 12px var(--jy-font); color: var(--jy-ink); background: var(--jy-page); border: 1px solid var(--jy-line-2); border-radius: 8px; padding: 5px; resize: vertical; }
     .jf-pop .jf-row { display: flex; gap: 6px; justify-content: flex-end; margin-top: 6px; align-items: center; }
     .jf-pop button { font: 12px var(--jy-font); color: var(--jy-ink); border: 1px solid var(--jy-line); background: var(--jy-card); border-radius: 7px; padding: 3px 9px; cursor: pointer; }
@@ -413,6 +414,27 @@
     .jf-fail { position: fixed; left: 50%; bottom: 52px; transform: translateX(-50%); z-index: 2147483002; max-width: min(520px, calc(100vw - 24px)); text-align: left;
       background: var(--jy-card); color: var(--jy-ink); border: 1px solid var(--jy-bad); border-left-width: 4px; border-radius: 10px; padding: 8px 12px; font: 12.5px var(--jy-font);
       cursor: pointer; box-shadow: 0 8px 24px -8px var(--jy-shadow); overflow-wrap: anywhere; }
+    .jf-pop .jf-tools { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; padding-top: 7px; border-top: 1px solid var(--jy-line); } .jf-pop .jf-tools:empty { display: none; }
+    .jf-pop .jf-note { font-size: 11px; color: var(--jy-muted); margin-top: 3px; }
+    .jf-pop .jf-talk { margin-right: auto; } .jf-pop .jf-talk[aria-pressed="true"] { background: var(--jy-sun); color: var(--jy-sun-ink); border-color: var(--jy-sun); }
+    .jf-marker.lost { background: var(--jy-card); color: var(--jy-ink); outline: 2px dashed var(--jy-bad); }
+    .jf-marker.point { background: var(--jy-action); color: var(--jy-action-ink); border-radius: 50%; pointer-events: none; }
+    .jf-tool { position: fixed; left: 50%; top: 10px; transform: translateX(-50%); z-index: 2147483002; pointer-events: none; background: var(--jy-sun); color: var(--jy-sun-ink); border-radius: 999px; padding: 6px 14px; font: 600 12.5px var(--jy-font); box-shadow: 0 8px 24px -8px var(--jy-shadow); }
+    .jf-lift { opacity: .45 !important; }
+    .jf-drop { position: fixed; z-index: 2147483001; background: var(--jy-brand); border-radius: 3px; pointer-events: none; } .jf-drop[hidden] { display: none; }
+    .jf-box { position: fixed; z-index: 2147483001; box-sizing: border-box; border: 2px dashed var(--jy-brand); pointer-events: none; }
+    .jf-box i { position: absolute; right: -9px; bottom: -9px; width: 18px; height: 18px; box-sizing: border-box; border-radius: 50%; background: var(--jy-card); border: 3px solid var(--jy-brand); cursor: nwse-resize; pointer-events: auto; touch-action: none; }
+    .jf-ink { position: absolute; z-index: 2147482997; overflow: visible; pointer-events: none; }
+    .jf-ink polyline { fill: none; stroke: var(--jy-brand); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+    .jf-light { position: fixed; z-index: 2147483000; border-radius: 10px; box-shadow: 0 0 0 3px var(--jy-brand), 0 0 0 200vmax rgba(10,6,16,.5); pointer-events: none; transition: left .25s, top .25s, width .25s, height .25s; }
+    .jf-light[hidden], .jf-walk[hidden] { display: none; }
+    .jf-walk { position: fixed; z-index: 2147483001; box-sizing: border-box; width: min(400px, calc(100vw - 16px)); background: var(--jy-card); color: var(--jy-ink); border: 1px solid var(--jy-line-2); border-radius: 14px; padding: 14px 16px 12px; box-shadow: 0 18px 40px -18px var(--jy-shadow); }
+    .jf-walk .jf-walk-say { font: 16px/1.45 var(--jy-font); white-space: pre-wrap; }
+    .jf-walk .jf-row { display: flex; gap: 6px; align-items: center; margin-top: 12px; } .jf-walk .jf-walk-at { font: 12px var(--jy-font); color: var(--jy-muted); margin-right: auto; }
+    .jf-walk button { font: 13px var(--jy-font); color: var(--jy-ink); background: var(--jy-card); border: 1px solid var(--jy-line); border-radius: 8px; padding: 5px 10px; cursor: pointer; }
+    .jf-walk button:disabled { opacity: .4; cursor: default; } .jf-walk button.jf-send { background: var(--jy-action); color: var(--jy-action-ink); border-color: var(--jy-action); font-weight: 600; }
+    .jf-walk button:focus-visible { outline: 2px solid var(--jy-brand); outline-offset: 2px; }
+    @media (prefers-reduced-motion: reduce) { .jf-light { transition: none; } }
     .jf-work i { width: 8px; height: 8px; border-radius: 50%; background: var(--jy-brand); animation: jf-blink 1s infinite; } @keyframes jf-blink { 50% { opacity: .3; } }
     `;
   // In the page before it first paints, so a view that takes jelly's look
@@ -457,7 +479,7 @@
   function setMode(on) {
     commenting = on;
     btn.classList.toggle("on", on);
-    btn.textContent = on ? "Click a part to comment · Esc" : "Comment";
+    btn.textContent = on ? (matchMedia("(pointer: coarse)").matches ? "Tap a part, or here to stop" : "Click or drag a part · Esc") : "Comment";
     if (!on && hovered) { hovered.classList.remove("jf-hover"); hovered = null; }
     if (embedded) parent.postMessage({ type: "jelly:commenting", name: boot.name, on }, location.origin);
   }
@@ -465,43 +487,59 @@
     if (e.origin === location.origin && e.data?.type === "jelly:comment") setMode(!!e.data.on);
   });
 
-  function openPop(x, y, html) {
-    pop?.remove();
+  // One small window at a time. `gone` runs when it closes, however it closes.
+  function openPop(x, y, html, gone) {
+    closePop();
     pop = document.createElement("div");
     pop.className = "jf-pop";
+    pop.gone = gone;
     pop.innerHTML = html;
     ui().appendChild(pop);
     const w = document.documentElement.clientWidth;
-    pop.style.left = Math.max(8, Math.min(x, w - 276)) + scrollX + "px";
-    pop.style.top = y + scrollY + 10 + "px";
+    pop.style.left = Math.max(8, Math.min(x, w - pop.offsetWidth - 8)) + scrollX + "px";
+    // Kept on the screen, so its buttons are in reach on a part near the bottom.
+    pop.style.top = Math.max(8, Math.min(y + 10, innerHeight - pop.offsetHeight - 8)) + scrollY + "px";
+    const p = pop, bar = p.querySelector(".jf-on");
+    // Its top line drags it off what it covers, which may be a part to point at.
+    if (bar) bar.onpointerdown = (e) => {
+      const from = { x: e.clientX - p.offsetLeft, y: e.clientY - p.offsetTop };
+      e.preventDefault();
+      bar.setPointerCapture(e.pointerId);
+      bar.onpointermove = (m) => { p.style.left = m.clientX - from.x + "px"; p.style.top = m.clientY - from.y + "px"; };
+      bar.onpointerup = () => { bar.onpointermove = null; };
+    };
     return pop;
   }
-
-  function startComment(el, x, y) {
-    const anchor = { selector: selectorFor(el), quote: (el.innerText || el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 80) };
-    const p = openPop(x, y, `<div class="jf-on"></div><textarea placeholder="What should change here?"></textarea>
-      <div class="jf-row"><button class="jf-cancel">Cancel</button><button class="jf-send">Send</button></div>`);
-    p.querySelector(".jf-on").textContent = anchor.quote ? `on "${anchor.quote}"` : `on ${anchor.selector}`;
-    const ta = p.querySelector("textarea");
-    ta.focus();
-    const send = () => jelly.person.comment(anchor, ta.value).then(() => { p.remove(); pop = null; }, (e) => alert(e.message));
-    p.querySelector(".jf-send").onclick = send;
-    p.querySelector(".jf-cancel").onclick = () => { p.remove(); pop = null; };
-    ta.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } if (e.key === "Escape") { p.remove(); pop = null; } };
+  function closePop() {
+    const was = pop;
+    pop = null;
+    was?.remove();
+    was?.gone?.();
+    if (was) queueDraw(); // what waited for it to close
   }
 
-  let markerEls = [];
+  const hands = "__HANDS__"({
+    ui, isOurs, selectorFor, openPop, closePop, popped: () => !!pop, setMode, reload, redraw: () => queueDraw(), fail: showFailure,
+    comments: () => comments,
+    // An earlier version shows as it was.
+    touches: !boot.past,
+    may: { act: !agentMode && share?.can_act !== false, talk: !share && !agentMode, commenting: () => commenting },
+  });
+  const walk = "__WALK__"({ ui, isOurs, closePop, redraw: () => queueDraw(), popped: () => !!pop, compose: hands.compose, may: { act: !agentMode && share?.can_act !== false } });
+
   const DAY = 86400000;
   const lastAt = (f) => Math.max(f.at_ms, ...(f.replies || []).map((r) => r.at_ms));
   // Open threads, plus resolved ones from the last day so the person sees the answer.
   // A comment without a selector is about the whole jelly: it has no element to
   // pin to, and the jelly page shows it in the jelly's header instead.
-  const visible = () => comments.filter((f) => f.anchor?.selector && (!f.resolved || Date.now() - lastAt(f) < DAY));
+  const visible = () => comments.filter((f) => f.anchor?.selector && (!f.resolved
+    // A change by hand that the person took back or replaced has nothing to read.
+    || Date.now() - lastAt(f) < DAY && !(f.anchor.hand && !f.replies?.length)));
   function thread(f, x, y) {
     const msgs = [{ by: f.by, text: f.text, at_ms: f.at_ms }, ...(f.replies || [])];
     const p = openPop(x, y, `<div class="jf-on"></div><div class="jf-thread"></div>
       <textarea placeholder="${f.resolved ? "Not done? Say what is still off" : "Reply"}"></textarea>
-      <div class="jf-row"><button class="jf-close">Close</button>${f.resolved ? "" : '<button class="jf-resolve">Resolve</button>'}<button class="jf-send">Reply</button></div>`);
+      <div class="jf-row"><button class="jf-close">Close</button>${f.resolved ? "" : `<button class="jf-resolve">${f.anchor?.hand ? "Take back" : "Resolve"}</button>`}<button class="jf-send">Reply</button></div>`);
     p.querySelector(".jf-on").textContent = f.anchor?.quote ? `on "${f.anchor.quote}"` : `on ${f.anchor?.selector || "the jelly"}`;
     const t = p.querySelector(".jf-thread");
     for (const m of msgs) {
@@ -514,7 +552,7 @@
     }
     if (f.resolved) t.insertAdjacentHTML("beforeend", '<div class="jf-done">Resolved</div>');
     const ta = p.querySelector("textarea");
-    const close = () => { p.remove(); pop = null; };
+    const close = closePop;
     const send = () => ta.value.trim() && jelly.person.reply(f.id, ta.value).then(close, (e) => alert(e.message));
     p.querySelector(".jf-close").onclick = close;
     p.querySelector(".jf-send").onclick = send;
@@ -523,30 +561,50 @@
     ta.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } if (e.key === "Escape") close(); };
   }
 
+  // Pins stay the same elements from one draw to the next and only move: a page
+  // that moves all the time redraws on every frame, and a pin replaced under the
+  // pointer never gets its click.
+  function pinSet() {
+    const pins = new Map(); // an item's id -> its pin
+    return (draw) => {
+      const used = new Set();
+      draw((id) => {
+        const pin = pins.get(id) || document.createElement("div");
+        pins.set(id, pin);
+        used.add(id);
+        if (!pin.isConnected) ui().appendChild(pin);
+        return pin;
+      });
+      for (const [id, pin] of pins) if (!used.has(id)) { pin.remove(); pins.delete(id); }
+    };
+  }
+  const commentPins = pinSet(), askPins = pinSet();
   function drawMarkers() {
     if (layer) scheme(layer);
+    hands.play();
+    walk.place();
     drawAsks();
-    markerEls.forEach((p) => p.remove());
-    markerEls = [];
-    const shown = visible();
-    shown.forEach((f, i) => {
-      const el = anchorOf(f).element;
+    let lost = 0;
+    commentPins((pinFor) => visible().forEach((f, i) => {
+      const byHand = f.anchor.hand && !f.resolved, el = byHand ? hands.placeOf(f) : anchorOf(f).element;
+      // A change that fits nothing on the page now still has a pin, at the top, to read or take back.
+      if (byHand && el === undefined) return pinAt(pinFor(f.id), f, i, 4 + 24 * lost++, 4, "This change no longer fits the page. ");
       // A part that is not on screen now (another tab, a closed section) shows no pin.
       if (!el || !el.getClientRects().length) return;
       const r = el.getBoundingClientRect();
-      const last = f.replies?.at(-1);
-      const pin = document.createElement("div");
-      // Amber: waiting on the agent. Teal: the agent answered. Faded: resolved.
-      pin.className = "jf-marker" + (last && !isPerson(last.by) ? " agent" : "") + (f.resolved ? " done" : "");
-      pin.textContent = f.resolved ? "✓" : i + 1;
-      pin.title = last ? `${who(last.by)}: ${last.text}` : f.text;
       // In the margin left of the element, pointing at it.
-      pin.style.left = Math.max(2, r.left - 24) + scrollX + "px";
-      pin.style.top = r.top + Math.min(r.height, 40) / 2 - 10 + scrollY + "px";
-      pin.onclick = (e) => { e.stopPropagation(); thread(f, r.left, r.bottom); };
-      ui().appendChild(pin);
-      markerEls.push(pin);
-    });
+      pinAt(pinFor(f.id), f, i, Math.max(2, r.left - 24) + scrollX, r.top + Math.min(r.height, 40) / 2 - 10 + scrollY);
+    }));
+  }
+  function pinAt(pin, f, i, left, top, note = "") {
+    const last = f.replies?.at(-1);
+    // Amber: waiting on the agent. Teal: the agent answered. Faded: resolved.
+    pin.className = "jf-marker" + (last && !isPerson(last.by) ? " agent" : "") + (f.resolved ? " done" : "") + (note ? " lost" : "");
+    pin.textContent = f.resolved ? "✓" : i + 1;
+    pin.title = note + (last ? `${who(last.by)}: ${last.text}` : f.text);
+    pin.style.left = left + "px";
+    pin.style.top = top + "px";
+    pin.onclick = (e) => { e.stopPropagation(); const r = pin.getBoundingClientRect(); thread(f, r.left + 24, r.bottom); };
   }
   // ---- asks: the view draws them, or they show in jelly's own stack ------------
   // A view that draws an ask itself marks an element `data-ask="<id>"` and
@@ -578,6 +636,8 @@
     * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; letter-spacing: normal; text-transform: none; }
     .sheet { pointer-events: auto; width: min(640px, calc(100vw - 16px)); margin-bottom: 8px; display: grid; justify-items: center; gap: 6px;
       --bg: var(--jy-card); --ink: var(--jy-ink); --soft: var(--jy-muted); --line: var(--jy-line-2); --tint: var(--jy-soft); --accent: var(--jy-brand); --accent-ink: var(--jy-brand-text); }
+    /* Clear of the Comment button, which is over the bottom right corner. */
+    @media (max-width: 860px) { .sheet { margin-bottom: 46px; } }
     .tab { all: unset; cursor: pointer; font-size: 13px; font-weight: 600; padding: 6px 14px; border-radius: 999px; background: var(--ink); color: var(--bg); box-shadow: 0 6px 18px -6px rgba(0,0,0,.5); }
     .list { width: 100%; max-height: min(70vh, 560px); overflow-y: auto; display: grid; gap: 8px; padding: 2px; }
     .shut .list { display: none; }
@@ -646,7 +706,7 @@
     const about = anchorOf(a).element;
     c.innerHTML = `${about ? '<button class="about"></button>' : ""}<div class="who"></div><h3></h3><p class="ctx"></p>
       ${rec ? '<div class="rec"><b></b> <span></span></div>' : ""}
-      ${opts.length ? '<div class="opts"></div>' : ""}
+      ${opts.length || a.steps?.length ? '<div class="opts"></div>' : ""}
       <div class="row"><textarea rows="1"></textarea><button class="go"></button></div>
       <div class="hint">${opts.length ? "Click an option to answer. Add a note first if you like." : "Enter to send · Shift+Enter for a new line"}</div>`;
     if (about) {
@@ -677,16 +737,36 @@
       b.onclick = () => send(o.id);
       c.querySelector(".opts").appendChild(b);
     }
+    // A walkthrough starts here; it answers the ask when it gets to the end.
+    if (a.steps?.length) for (const [label, does, aloud] of [["Walk me through", `${a.steps.length} step${a.steps.length > 1 ? "s" : ""}, one part at a time`, false], ...(walk.aloud() ? [["Tell me aloud", "Spoken by this machine; stop it at any step", true]] : [])]) {
+      const b = document.createElement("button");
+      b.className = "o";
+      b.innerHTML = "<b></b><span></span>";
+      b.querySelector("b").textContent = label;
+      b.querySelector("span").textContent = does;
+      b.onclick = () => { stackOpen = false; drawAsks(); walk.start(a, aloud); };
+      c.querySelector(".opts").appendChild(b);
+    }
     go.onclick = () => send(undefined);
     ta.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(undefined); } };
   }
-  let stack = null, stackOpen = false, askPins = [];
+  let stack = null, stackOpen = false;
   function drawAsks() {
     if (!document.body) return;
     const items = shownItems().filter((a) => !drawnByView(a.id));
     for (const [id, card] of cards) if (!items.some((a) => a.id === id)) { card.remove(); cards.delete(id); editing.delete(id); }
-    askPins.forEach((p) => p.remove());
-    askPins = [];
+    askPins((pinFor) => items.forEach((a) => {
+      const el = isOpen(a) && anchorOf(a).element;
+      if (!el || isOurs(el) || !el.getClientRects().length) return;
+      const r = el.getBoundingClientRect(), pin = pinFor(a.id);
+      pin.className = "jf-marker ask";
+      pin.textContent = "?";
+      pin.title = a.title;
+      // On the element's top right corner; comment pins sit in the left margin.
+      pin.style.left = Math.min(r.right - 10, document.documentElement.clientWidth - 22) + scrollX + "px";
+      pin.style.top = r.top - 10 + scrollY + "px";
+      pin.onclick = (e) => { e.stopPropagation(); openAsk(a.id).catch(console.error); };
+    }));
     if (!items.length) { stack?.remove(); stack = null; return postSnapshot(); }
     if (!stack?.isConnected) {
       stack = document.createElement("jelly-asks");
@@ -706,21 +786,9 @@
         // A new question opens the stack, unless the page is too short to share with it.
         if (isOpen(a) && innerHeight >= 480) stackOpen = true;
       }
-      const sig = JSON.stringify([a.title, a.context, a.options, a.answer, a.anchor, editing.has(a.id)]);
+      const sig = JSON.stringify([a.title, a.context, a.options, a.answer, a.anchor, editing.has(a.id), !!a.steps?.length && walk.aloud()]);
       if (card.dataset.sig !== sig) { card.dataset.sig = sig; renderCard(card, a); }
       if (list.children[i] !== card) list.insertBefore(card, list.children[i] || null);
-      const el = isOpen(a) && anchorOf(a).element;
-      if (!el || isOurs(el) || !el.getClientRects().length) return;
-      const r = el.getBoundingClientRect(), pin = document.createElement("div");
-      pin.className = "jf-marker ask";
-      pin.textContent = "?";
-      pin.title = a.title;
-      // On the element's top right corner; comment pins sit in the left margin.
-      pin.style.left = Math.min(r.right - 10, document.documentElement.clientWidth - 22) + scrollX + "px";
-      pin.style.top = r.top - 10 + scrollY + "px";
-      pin.onclick = (e) => { e.stopPropagation(); openAsk(a.id).catch(console.error); };
-      ui().appendChild(pin);
-      askPins.push(pin);
     });
     const open = items.filter(isOpen).length;
     scheme(stack);
@@ -1114,7 +1182,7 @@
         body: JSON.stringify({ owner: boot.snapshotOwner, text: agentSnapshot(), width: innerWidth, height: innerHeight, version, errors, dialogs,
           // Only `jelly look`'s own renders measure problems; a person's browser does not pay for them.
           ...(agentMode && { dark: darkRender, contrast: contrast(), problems: darkRender ? [] : problems(), ...(!darkRender && { reads: reads() }) }),
-          page_height: document.documentElement.scrollHeight, asks: askReport() }) }).then((r) => { if (r.status === 409) reload(); }).catch(() => {});
+          page_height: document.documentElement.scrollHeight, asks: askReport(), hands: hands.report() }) }).then((r) => { if (r.status === 409) reload(); }).catch(() => {});
     }, agentMode ? 400 : 1200);
   }
   // How each open ask shows: drawn by the view or in jelly's stack, and whether
@@ -1123,6 +1191,7 @@
     return asks.filter(isOpen).map((a) => {
       const at = anchorOf(a);
       return { id: a.id, drawn: !!drawnByView(a.id), at: typeof a.anchor?.selector === "string" ? a.anchor.selector : "",
+        lost_steps: walk.missing(a),
         anchor: at.invalid ? "invalid" : at.element ? "matched" : at.element === null ? "missing" : "none" };
     });
   }
@@ -1252,7 +1321,7 @@
   addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       setMode(false);
-      if (pop?.isConnected) { pop.remove(); pop = null; return; }
+      if (pop?.isConnected) { closePop(); return; }
     }
     const comment = share && btn.isConnected && (e.key === "c" || e.key === "C");
     if (!(embedded || comment) || e.metaKey || e.ctrlKey || e.altKey || e.isComposing || pop?.isConnected) return;
@@ -1266,17 +1335,17 @@
     });
   });
   addEventListener("mouseover", (e) => {
-    if (!(commenting || e.altKey) || isOurs(e.target)) return;
+    if (!(commenting || e.altKey || hands.pointing()) || hands.busy() || isOurs(e.target)) return;
     hovered?.classList.remove("jf-hover");
     hovered = e.target;
     hovered.classList.add("jf-hover");
   });
   addEventListener("click", (e) => {
-    if (!(commenting || e.altKey) || isOurs(e.target)) return;
+    if (!(commenting || e.altKey) || hands.busy() || isOurs(e.target)) return;
     e.preventDefault();
     e.stopPropagation();
     e.target.classList.remove("jf-hover");
     setMode(false);
-    startComment(e.target, e.clientX, e.clientY);
+    hands.compose(e.target, e.clientX, e.clientY);
   }, true);
 })();

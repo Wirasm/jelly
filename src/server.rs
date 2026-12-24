@@ -49,7 +49,13 @@ fn with_css(script: &str) -> String {
 /// The runtime as browsers get it, and the one an exported file gets in its
 /// place: both carry the stylesheet, so a view, a shared page and an exported
 /// file all have it.
-static RUNTIME_JS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| with_css(include_str!("../assets/runtime.js")));
+static RUNTIME_JS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    // Each part is one function expression, called by the runtime with what it needs of it.
+    let part = |script: &str| script[script.find("((").expect("a part is a function in parentheses")..].trim_end().to_string();
+    with_css(include_str!("../assets/runtime.js"))
+        .replace("\"__HANDS__\"", &part(include_str!("../assets/hands.js")))
+        .replace("\"__WALK__\"", &part(include_str!("../assets/walk.js")))
+});
 static SNAPSHOT_JS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| with_css(include_str!("../assets/snapshot.js")));
 const PAGE_VIEW: &str = include_str!("../assets/page.html");
 const PAGE_VERBS: &str = include_str!("../assets/page.verbs.js");
@@ -360,6 +366,7 @@ fn router(app: Shared) -> Router {
         .route("/p/{project}/DESIGN.md", get(get_design))
         .route("/p/{project}/design.css", get(design_css))
         .route("/api/asks", get(asks_list))
+        .route("/api/decided", get(decided))
         .route("/api/show", post(show_full))
         .route("/api/jellies/{name}/asks", post(ask))
         .route("/api/jellies/{name}/asks/round", post(ask_round))
@@ -1113,7 +1120,7 @@ mod tests {
             let app = app.clone();
             let mine = mine.map(String::from);
             async move {
-                let q = ProjectQ { project: Some("p".into()), answered: false, mine };
+                let q = ProjectQ { project: Some("p".into()), mine };
                 asks_list(State(app), Query(q)).await.0.as_array().unwrap().iter()
                     .map(|i| i["jelly"].as_str().unwrap().to_string()).collect::<Vec<_>>()
             }

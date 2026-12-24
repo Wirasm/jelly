@@ -187,6 +187,9 @@ pub enum Cmd {
     /// `jelly ask NAME "Check the footer links" --seen --at "#footer"` asks the
     /// person to look at something; they answer "seen" or with a word back.
     ///
+    /// `jelly ask NAME "The plan in a minute" --step "#lead|We ship Friday." --step "#risk|This is what I am unsure of."`
+    /// walks the person through it, one part at a time.
+    ///
     /// `jelly ask NAME --spec spec.json` makes an ask page: one or more questions,
     /// each an ask with options (label, does, gains, costs, effort, a
     /// live HTML preview), a recommendation and why. Asking again with the same
@@ -206,6 +209,11 @@ pub enum Cmd {
         /// No options: the person answers "seen", or with a word back.
         #[arg(long, conflicts_with_all = ["spec", "options", "recommend"])]
         seen: bool,
+        /// Walk the person through the jelly: SELECTOR|what you say there. Repeat it,
+        /// one per part. They start it, hear or read each step with its part lit
+        /// up, and can stop you at any step to say something.
+        #[arg(long = "step", conflicts_with_all = ["spec", "options", "recommend"])]
+        steps: Vec<String>,
         /// The option you recommend. Needs --why and at least two options; three or more is better.
         #[arg(long)]
         recommend: Option<String>,
@@ -344,6 +352,15 @@ pub enum Cmd {
     },
     /// Take back an ask that no longer applies.
     Unask { name: String, id: String },
+    /// What the person already decided in this project, newest first: each
+    /// answered ask with the option picked and their words, and each change they
+    /// made by hand. Read it before you ask. It covers the jellies that still
+    /// exist, archived ones too.
+    Decided {
+        /// Every project.
+        #[arg(long)]
+        all: bool,
+    },
     /// Open a jelly full size on the person's screen, when they ask to see it.
     ///
     /// It replaces the jelly they are reading, on every jelly page they have

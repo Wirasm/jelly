@@ -94,7 +94,7 @@ fn a_whole_jelly_comment_reaches_the_agent_and_its_reply_reaches_the_page() {
     post(&d, "/t:a/comment", json!({"anchor": {"selector": "#hero", "quote": "Hero"}, "text": "bigger", "by": "person"}));
     post(&d, "/t:a/comment", json!({"anchor": null, "text": "Why three steps?", "by": "person"}));
     let hook = jelly(&["hear", "--hook"]);
-    assert!(hook.contains(r#"t:a: commented on "Hero": bigger"#), "{hook}");
+    assert!(hook.contains(r##"t:a: commented c1 on #hero "Hero": bigger"##), "{hook}");
     assert!(hook.contains("t:a: commented on the whole jelly, not one part: Why three steps?"), "{hook}");
 
     post(&d, "/t:a/comment", json!({"text": "Can it be two?", "by": "person"}));
