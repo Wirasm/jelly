@@ -24,6 +24,7 @@ use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::{Stream, StreamExt};
 
 mod ask;
+mod browser;
 mod export;
 mod feed;
 mod hear;
@@ -261,7 +262,7 @@ async fn apply(app: &Shared, name: &str, change: Change) -> Result<Json<Event>, 
 /// `note` is printed after the `jelly on URL` line, which stays first for scripts.
 /// The browser `look` and `try` would drive, for `jelly doctor`.
 pub fn browser() -> Option<String> {
-    look::chrome()
+    browser::chrome()
 }
 
 pub async fn serve(store: Store, listener: tokio::net::TcpListener, note: Option<String>) -> std::io::Result<()> {

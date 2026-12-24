@@ -269,7 +269,7 @@ mod share_tests {
 
     #[tokio::test]
     async fn shared_file_renders_assets_and_reading_api() {
-        let browser = chrome().expect("Chrome/Chromium required; set JELLY_CHROME to the browser binary");
+        let browser = crate::server::browser::chrome().expect("Chrome/Chromium required; set JELLY_CHROME to the browser binary");
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let callback = format!("http://{}/result", listener.local_addr().unwrap());
         let (send, mut receive) = tokio::sync::mpsc::channel(1);
