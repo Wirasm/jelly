@@ -527,7 +527,6 @@
   });
   const walk = "__WALK__"({ ui, isOurs, closePop, redraw: () => queueDraw(), popped: () => !!pop, compose: hands.compose, may: { act: !agentMode && share?.can_act !== false } });
 
-  let markerEls = [];
   const DAY = 86400000;
   const lastAt = (f) => Math.max(f.at_ms, ...(f.replies || []).map((r) => r.at_ms));
   // Open threads, plus resolved ones from the last day so the person sees the answer.
@@ -562,28 +561,43 @@
     ta.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } if (e.key === "Escape") close(); };
   }
 
+  // Pins stay the same elements from one draw to the next and only move: a page
+  // that moves all the time redraws on every frame, and a pin replaced under the
+  // pointer never gets its click.
+  function pinSet() {
+    const pins = new Map(); // an item's id -> its pin
+    return (draw) => {
+      const used = new Set();
+      draw((id) => {
+        const pin = pins.get(id) || document.createElement("div");
+        pins.set(id, pin);
+        used.add(id);
+        if (!pin.isConnected) ui().appendChild(pin);
+        return pin;
+      });
+      for (const [id, pin] of pins) if (!used.has(id)) { pin.remove(); pins.delete(id); }
+    };
+  }
+  const commentPins = pinSet(), askPins = pinSet();
   function drawMarkers() {
     if (layer) scheme(layer);
     hands.play();
     walk.place();
     drawAsks();
-    markerEls.forEach((p) => p.remove());
-    markerEls = [];
-    const shown = visible();
     let lost = 0;
-    shown.forEach((f, i) => {
+    commentPins((pinFor) => visible().forEach((f, i) => {
       const byHand = f.anchor.hand && !f.resolved, el = byHand ? hands.placeOf(f) : anchorOf(f).element;
       // A change that fits nothing on the page now still has a pin, at the top, to read or take back.
-      if (byHand && el === undefined) return pinAt(f, i, 4 + 24 * lost++, 4, "This change no longer fits the page. ");
+      if (byHand && el === undefined) return pinAt(pinFor(f.id), f, i, 4 + 24 * lost++, 4, "This change no longer fits the page. ");
       // A part that is not on screen now (another tab, a closed section) shows no pin.
       if (!el || !el.getClientRects().length) return;
       const r = el.getBoundingClientRect();
       // In the margin left of the element, pointing at it.
-      pinAt(f, i, Math.max(2, r.left - 24) + scrollX, r.top + Math.min(r.height, 40) / 2 - 10 + scrollY);
-    });
+      pinAt(pinFor(f.id), f, i, Math.max(2, r.left - 24) + scrollX, r.top + Math.min(r.height, 40) / 2 - 10 + scrollY);
+    }));
   }
-  function pinAt(f, i, left, top, note = "") {
-    const last = f.replies?.at(-1), pin = document.createElement("div");
+  function pinAt(pin, f, i, left, top, note = "") {
+    const last = f.replies?.at(-1);
     // Amber: waiting on the agent. Teal: the agent answered. Faded: resolved.
     pin.className = "jf-marker" + (last && !isPerson(last.by) ? " agent" : "") + (f.resolved ? " done" : "") + (note ? " lost" : "");
     pin.textContent = f.resolved ? "✓" : i + 1;
@@ -591,8 +605,6 @@
     pin.style.left = left + "px";
     pin.style.top = top + "px";
     pin.onclick = (e) => { e.stopPropagation(); const r = pin.getBoundingClientRect(); thread(f, r.left + 24, r.bottom); };
-    ui().appendChild(pin);
-    markerEls.push(pin);
   }
   // ---- asks: the view draws them, or they show in jelly's own stack ------------
   // A view that draws an ask itself marks an element `data-ask="<id>"` and
@@ -738,13 +750,23 @@
     go.onclick = () => send(undefined);
     ta.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(undefined); } };
   }
-  let stack = null, stackOpen = false, askPins = [];
+  let stack = null, stackOpen = false;
   function drawAsks() {
     if (!document.body) return;
     const items = shownItems().filter((a) => !drawnByView(a.id));
     for (const [id, card] of cards) if (!items.some((a) => a.id === id)) { card.remove(); cards.delete(id); editing.delete(id); }
-    askPins.forEach((p) => p.remove());
-    askPins = [];
+    askPins((pinFor) => items.forEach((a) => {
+      const el = isOpen(a) && anchorOf(a).element;
+      if (!el || isOurs(el) || !el.getClientRects().length) return;
+      const r = el.getBoundingClientRect(), pin = pinFor(a.id);
+      pin.className = "jf-marker ask";
+      pin.textContent = "?";
+      pin.title = a.title;
+      // On the element's top right corner; comment pins sit in the left margin.
+      pin.style.left = Math.min(r.right - 10, document.documentElement.clientWidth - 22) + scrollX + "px";
+      pin.style.top = r.top - 10 + scrollY + "px";
+      pin.onclick = (e) => { e.stopPropagation(); openAsk(a.id).catch(console.error); };
+    }));
     if (!items.length) { stack?.remove(); stack = null; return postSnapshot(); }
     if (!stack?.isConnected) {
       stack = document.createElement("jelly-asks");
@@ -767,18 +789,6 @@
       const sig = JSON.stringify([a.title, a.context, a.options, a.answer, a.anchor, editing.has(a.id), !!a.steps?.length && walk.aloud()]);
       if (card.dataset.sig !== sig) { card.dataset.sig = sig; renderCard(card, a); }
       if (list.children[i] !== card) list.insertBefore(card, list.children[i] || null);
-      const el = isOpen(a) && anchorOf(a).element;
-      if (!el || isOurs(el) || !el.getClientRects().length) return;
-      const r = el.getBoundingClientRect(), pin = document.createElement("div");
-      pin.className = "jf-marker ask";
-      pin.textContent = "?";
-      pin.title = a.title;
-      // On the element's top right corner; comment pins sit in the left margin.
-      pin.style.left = Math.min(r.right - 10, document.documentElement.clientWidth - 22) + scrollX + "px";
-      pin.style.top = r.top - 10 + scrollY + "px";
-      pin.onclick = (e) => { e.stopPropagation(); openAsk(a.id).catch(console.error); };
-      ui().appendChild(pin);
-      askPins.push(pin);
     });
     const open = items.filter(isOpen).length;
     scheme(stack);
