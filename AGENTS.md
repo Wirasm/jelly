@@ -80,7 +80,8 @@ thing: no aliases for commands, flags or runtime fields.
 - jelly's look is for jelly's parts only. A view gets the tokens only by asking
   (`<html class="jy">`); nothing from jelly.css may style a view that did not.
 - Recipes are frames and starting points, not a component library. A recipe that
-  holds the person's product (`compare`) gives the product's screens no CSS.
+  holds the person's product (`compare`) shows each version as a page of its own, so
+  no style crosses over. A review shows proof and the way there, never the diff.
 
 ## Check
 

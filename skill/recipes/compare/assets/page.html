@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Its own page</title><link rel="stylesheet" href="example.css"></head>
+<body>
+<section>
+<div class="app"><div class="row" style="justify-content:space-between"><h1>Team</h1><button class="btn" data-go="1">Invite</button></div><p>3 members</p><ul class="list"><li><span>Ana Ruiz</span><span>Admin</span></li><li><span>Bo Lind</span><span>Member</span></li><li><span>Chidi Obi</span><span>Member</span></li></ul></div>
+</section>
+<section hidden>
+<div class="app"><h1>Invite a teammate</h1><p>They get an email with a link that works for 7 days.</p><label class="field"><span>Email</span><input value="dana@company.com"></label><label class="field"><span>Role</span><select><option>Member</option><option>Admin</option></select></label><label class="field"><span>Message (optional)</span><input placeholder="Welcome to the team"></label><div class="row"><button class="btn" data-go="2">Send invite</button><button class="btn quiet" data-go="0">Back</button></div></div>
+</section>
+<section hidden>
+<div class="app"><h1 class="ok">Invite sent</h1><p>dana@company.com has 7 days to accept.</p><div class="row"><button class="btn" data-go="0">Back to team</button><button class="btn quiet" data-go="1">Invite another</button></div></div>
+</section>
+<script>
+// The same moments in every version, so the wall can bring them all to one: #list and #sent.
+const steps = [...document.querySelectorAll("section")], at = { list: 0, sent: steps.length - 1 };
+const go = (i) => steps.forEach((s, k) => { s.hidden = k !== i; });
+document.addEventListener("click", (e) => { const b = e.target.closest("[data-go]"); if (b) go(+b.dataset.go); });
+const moment = () => go(at[location.hash.slice(1)] ?? 0);
+addEventListener("hashchange", moment); moment();
+</script>
+</body></html>

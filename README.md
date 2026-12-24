@@ -123,7 +123,7 @@ show, ask, hear.
 
 ```bash
 jelly make plan --from ./scratch --about "One line: why this exists"   # view.html, verbs.js, state.json
-jelly recipes                              # starting points: review, plan, compare, triage, map, scope, timeline, monitor, quiz
+jelly recipes                              # for routine work: review, plan, compare, triage, map, scope, timeline, monitor, quiz
 jelly look plan                            # desktop and phone: outline, problems, one png
 jelly look plan --at "#chart"              # a close look at one part, at full size
 jelly capture http://localhost:3000 --out /tmp/shots   # the running product's page as a png and one HTML file, to build a mock from
