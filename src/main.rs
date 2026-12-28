@@ -317,15 +317,15 @@ fn run_with_start(mut cli: Cli, start: impl FnOnce(&str, bool) -> Result<(), Str
             let recipe = recipe.map(|r| recipes::get(&r)).transpose()?;
             sync_design(&cli.url, &project());
             let in_from = |file: &str| from.as_ref().map(|d| d.join(file));
-            // A flag wins, then the folder, then the recipe. Only state.json is optional.
+            // A flag wins, then the folder, then the recipe. Only the view is required.
             let text = |flag: Option<PathBuf>, file: &str| -> Result<Option<String>, String> {
-                match flag.or_else(|| in_from(file).filter(|p| file != "state.json" || p.exists())) {
+                match flag.or_else(|| in_from(file).filter(|p| file == "view.html" || p.exists())) {
                     Some(p) => read(&p).map(Some),
                     None => Ok(recipe.and_then(|r| r.text(file)).map(String::from)),
                 }
             };
             let view = text(view, "view.html")?.ok_or("give --view, --from or --recipe")?;
-            let verbs = text(verbs, "verbs.js")?.ok_or("give --verbs, --from or --recipe")?;
+            let verbs = text(verbs, "verbs.js")?.unwrap_or_else(|| "const verbs = {};".into());
             // A recipe's assets belong to its example state: the compare recipe's
             // pages are no part of your own comparison.
             let recipe_assets = recipe.filter(|_| state.is_none()).into_iter().flat_map(|r| r.assets());
@@ -891,7 +891,14 @@ fn run_with_start(mut cli: Cli, start: impl FnOnce(&str, bool) -> Result<(), Str
                     output(format_args!("{p}: DESIGN.md set. Views use it with <link rel=\"stylesheet\" href=\"/p/{p}/design.css\">\n"))?;
                     Ok(())
                 }
-                None => { output(format_args!("{}", ureq::get(&url).call().map_err(describe)?.into_string().map_err(|e| e.to_string())?))?; Ok(()) }
+                None => {
+                    let design = ureq::get(&url).call().map_err(|e| match e {
+                        ureq::Error::Status(404, _) => format!("{p} has no DESIGN.md. Give it one with `jelly design --set FILE`"),
+                        e => describe(e),
+                    })?;
+                    output(format_args!("{}", design.into_string().map_err(|e| e.to_string())?))?;
+                    Ok(())
+                }
             }
         }
         Cmd::Capture { page: url, out, name, width } => {

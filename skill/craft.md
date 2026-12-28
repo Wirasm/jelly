@@ -2,6 +2,27 @@
 
 Techniques that held up in real jellies. Take what the piece needs.
 
+## Getting to the picture
+
+1. **Dig until the data surprises you.** Read the database, the log, the git
+   history, the code. Keep asking why until you have one true sentence the
+   person does not know. A factory's run log held this: for more than half
+   of the time its work took, nothing in the whole factory was running.
+2. **Find the one picture that is that sentence.** Work that floats and then
+   stops, in December: a river that freezes. The picture carries the truth, or
+   it is decoration. If another subject could wear it, look again.
+3. **Make the whole thing rough, then look at it and be harsh.** Render it, open
+   the png, and say what an art director would throw out: framing, light, what
+   the eye meets first, text over noise. Fix that, and look again. Plan for six
+   rounds. The first is competent; the fourth is where it becomes theirs.
+4. **Let them do something in it** that a picture could not: change a rule,
+   scrub time, open a part, tell you which one they want.
+5. **Say how far to trust it, inside it.** A model shows how well it reproduces
+   what really happened. What you measured and what you assumed look different.
+
+A world with real data behind it is a quarter of an hour to an hour of your work:
+say so and start, rather than offering a lesser page.
+
 ## Seeing your own work
 
 - Give the view a way to stand still: `?at=16500` jumps to a moment and stops the

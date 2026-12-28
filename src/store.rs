@@ -126,6 +126,24 @@ pub struct Ask {
     pub unasked: Option<Stamp>,
 }
 
+impl Ask {
+    /// Sets the person's answer: an option, words, or both. Only a seen ask takes neither.
+    pub fn answer(&mut self, option: Option<&str>, text: &str, by: &str) -> Result<(), Error> {
+        if self.unasked.is_some() {
+            return Err(Error::Invalid(format!("{} was unasked", self.id)));
+        }
+        if let Some(o) = option.filter(|o| !self.options.iter().any(|x| x.id == *o)) {
+            return Err(Error::Invalid(format!("{o:?} is not an option of {}", self.id)));
+        }
+        let text = text.trim();
+        if !self.seen && option.is_none() && text.is_empty() {
+            return Err(Error::Invalid("this ask needs an option or some text".into()));
+        }
+        self.answer = Some(Answer { option: option.map(String::from), text: text.into(), by: by.into(), at_ms: now_ms() });
+        Ok(())
+    }
+}
+
 /// Where a comment points, in words: its element's selector, or "the whole
 /// jelly" for one with no selector, which the person asks from the jelly
 /// page's header about the jelly as a whole.
@@ -1296,19 +1314,8 @@ impl Store {
         let previous_entry = self.jellies.get(name).cloned();
         let entry = self.entry(name)?;
         let item = entry.jelly.asks.iter_mut().find(|a| a.id == id).ok_or_else(|| Error::Invalid(format!("{name} has no ask {id}")))?;
-        if item.unasked.is_some() {
-            return Err(Error::Invalid(format!("{id} was unasked")));
-        }
-        if let Some(o) = option {
-            if !item.options.iter().any(|x| x.id == o) {
-                return Err(Error::Invalid(format!("{o:?} is not an option of {id}")));
-            }
-        }
+        item.answer(option, text, by)?;
         let text = text.trim();
-        if !item.seen && option.is_none() && text.is_empty() {
-            return Err(Error::Invalid("this ask needs an option or some text".into()));
-        }
-        item.answer = Some(Answer { option: option.map(String::from), text: text.into(), by: by.into(), at_ms: now_ms() });
         let args = serde_json::json!({"id": id, "seen": item.seen, "title": item.title, "option": option, "text": text, "group": item.group});
         self.commit(name, EventKind::Answer, by, None, Some(args), Vec::new(), previous_entry)
     }

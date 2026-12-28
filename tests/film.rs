@@ -47,7 +47,7 @@ fn a_film_saves_in_its_copy_and_leaves_the_persons_jelly_alone() {
     make(&daemon);
     let before = files(daemon.home());
 
-    let (code, said, video) = film(&daemon, "t:x", &["--type", "#title=Tea", "--click", "#add", "--click", ".jf-send", "--reload", "--shows", "#items=Eggs Tea", "--hides", ".jf-send"]);
+    let (code, said, video) = film(&daemon, "t:x", &["--type", "#title=Tea", "--click", "#add", "--click", ".jf-send", "--reload", "--shows", "#items=Eggs Tea", "--shows", "#add=Add", "--hides", ".jf-send"]);
 
     assert_eq!((code, &said["ok"], &said["why"], &said["film"]), (0, &json!(true), &json!(""), &json!("it.webm")), "{said}");
     assert!(is_video(&video));
