@@ -34,7 +34,13 @@ thing: no aliases for commands, flags or runtime fields.
   `EventSource`s: each one holds an HTTP connection, and a page with a few jellies
   hits the browser's six-per-host limit and stalls every request.
 - Everything the runtime adds to a view lives in one `<jelly-ui>` element beside
-  `<body>`, never among the view's elements. The runtime does not touch a view's layout.
+  `<body>`, never among the view's elements. The runtime does not touch a view's
+  layout, except to play what a person changed by hand (`assets/hands.js`).
+- A change made by hand is a comment with `anchor.hand`, and a walkthrough is a
+  seen ask with `steps`. Do not add an event kind, store field or relay
+  operation for either. Every change played on a page has a pin: a link holder
+  must not be able to alter what others see without it showing.
+- What a person says is turned into text on their machine or not at all.
 - An ask is data. The view draws it (`data-ask="<id>"`), or the runtime shows it in
   its stack of questions. Do not add layout rules for where a card goes.
 - Comments (`comments`) and asks (`asks`) live beside state, not in it. Undo does not touch them.

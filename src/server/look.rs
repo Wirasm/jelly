@@ -30,6 +30,9 @@ pub(super) struct Screen {
     /// Every open ask and how the page shows it.
     #[serde(default)]
     pub(super) asks: Vec<AskShown>,
+    /// Every open change by hand and whether the page shows it.
+    #[serde(default)]
+    pub(super) hands: Vec<HandShown>,
     /// Rendered with `prefers-color-scheme: dark` for `jelly look`'s contrast check.
     #[serde(default)]
     pub(super) dark: bool,
@@ -40,6 +43,25 @@ pub(super) struct Screen {
     /// `None` is a snapshot from a person's browser.
     #[serde(default)]
     pub(super) problems: Option<Vec<Problem>>,
+}
+
+#[derive(Deserialize, Clone)]
+pub(super) struct HandShown {
+    /// The comment that holds it.
+    pub(super) id: String,
+    pub(super) shown: HandState,
+}
+
+/// Where a change a person made by hand stands (`report` in `assets/hands.js`).
+#[derive(Deserialize, Clone, Copy, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum HandState {
+    /// Played over the view, which does not have it.
+    Over,
+    /// The view has it.
+    In,
+    /// Its part, or the part it was moved beside, is gone or says something else.
+    Lost,
 }
 
 #[derive(Deserialize, Clone, PartialEq)]
@@ -571,6 +593,7 @@ where
     let line = |out: &mut String, s: String| { out.push_str(&s); out.push('\n'); };
     if let Some(p) = &png { line(&mut out, format!("png      {}{}", p.display(), q.at.as_deref().map(|at| format!(" · only {at}")).unwrap_or_default())); }
     if let Some(r) = snap.as_ref().and_then(reads_line) { line(&mut out, r); }
+    for h in snap.iter().flat_map(hand_lines) { line(&mut out, h); }
     // Everything from here to the outline is a problem line.
     let problems_from = out.len();
     if let Some(sc) = &snap {
@@ -629,7 +652,7 @@ pub(super) fn summary(app: &App, j: &crate::store::Jelly) -> String {
         line(&mut out, format!("answered {} {:?} → {pick}{}{}", a.id, a.title, if ans.text.is_empty() { String::new() } else { format!(" {:?}", ans.text) }, named(&ans.by)));
     }
     for f in j.comments.iter().filter(|f| !f.resolved) {
-        line(&mut out, format!("comment  {} on {}{}: {:?}{}", f.id, crate::store::comment_place(&f.anchor), named(&f.by), f.text, if f.replies.is_empty() { "" } else { " (thread)" }));
+        line(&mut out, format!("comment  {} on {}{}: {:?}{}", f.id, crate::store::comment_place(&f.anchor), named(&f.by), f.text, if f.replies.is_empty() { "" } else { " (thread)" }) + &crate::store::comment_detail(&f.anchor));
     }
     for e in &mine {
         line(&mut out, format!("person   {} {}{}", ago(e.at_ms), viewer(&e.by).map(|n| format!("{n} ")).unwrap_or_default(), e.describe()));
@@ -641,8 +664,14 @@ pub(super) fn summary(app: &App, j: &crate::store::Jelly) -> String {
     out
 }
 
-/// Errors the page threw, dialogs it opened and asks about an element that is
-/// not there, as `error`, `dialog` and `!` lines.
+/// Which changes by hand the view still lacks, and which it has and can be resolved.
+fn hand_lines(sc: &Screen) -> Vec<String> {
+    let ids = |state| sc.hands.iter().filter(|h| h.shown == state).map(|h| h.id.as_str()).collect::<Vec<_>>().join(", ");
+    [(HandState::Over, "shown over the view, which does not have it yet"), (HandState::In, "in the view now: resolve it")].into_iter()
+        .map(|(state, what)| (ids(state), what)).filter(|(ids, _)| !ids.is_empty())
+        .map(|(ids, what)| format!("by hand  {ids}: {what}")).collect()
+}
+
 /// How much the page asks the person to read before they see anything, for the
 /// agent to judge: `reads    first screen: 212 words, 1 picture · whole page: …`.
 pub(super) fn reads_line(sc: &Screen) -> Option<String> {
@@ -655,11 +684,17 @@ pub(super) fn reads_line(sc: &Screen) -> Option<String> {
     Some(format!("reads    first screen: {} · whole page: {}{smallest}", part(&r["first"]), part(&r["page"])))
 }
 
+/// Errors the page threw, dialogs it opened, asks about an element that is not
+/// there and changes by hand that no longer fit, as `error`, `dialog` and `!` lines.
 pub(super) fn screen_problems(sc: &Screen) -> Vec<String> {
     let mut out = Vec::new();
     for e in &sc.errors { out.push(format!("error    {e}")); }
     for d in &sc.dialogs { out.push(format!("dialog   {d}")); }
+    for h in sc.hands.iter().filter(|h| h.shown == HandState::Lost) {
+        out.push(format!("!        {} was changed by hand, but its part is gone or says something else now, so the page does not show the change", h.id));
+    }
     for a in &sc.asks {
+        for s in &a.lost_steps { out.push(format!("!        {} walks to {s}, which is not on the page; that step shows without its part", a.id)); }
         let why = match a.anchor {
             AskAnchor::Missing => "matches nothing on the page",
             AskAnchor::Invalid => "has invalid CSS selector syntax",
@@ -932,6 +967,7 @@ pub(super) async fn look_both(app: &Shared, port: u16, name: &str, json: bool) -
     let line = |out: &mut String, s: String| { out.push_str(&s); out.push('\n'); };
     if let Some(p) = &png { line(&mut out, format!("png      {} · desktop on the left, phone on the right", p.display())); }
     if let Some(r) = desk_sc.as_ref().and_then(reads_line) { line(&mut out, r); }
+    for h in desk_sc.iter().flat_map(hand_lines) { line(&mut out, h); }
     let problems_from = out.len();
     let desk_problems = measured_problems(&desk_sc, &desk_dark_sc);
     // Only the problems desktop does not have, so nothing is said twice.

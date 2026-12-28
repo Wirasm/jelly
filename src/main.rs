@@ -460,14 +460,19 @@ fn run_with_start(mut cli: Cli, start: impl FnOnce(&str, bool) -> Result<(), Str
             }
             Ok(())
         }
-        Cmd::Ask { name, question: Some(q), options, seen, recommend, why, at, context, wait, timeout, .. } => {
+        Cmd::Ask { name, question: Some(q), options, seen, steps, recommend, why, at, context, wait, timeout, .. } => {
+            let steps: Vec<Value> = steps.iter().map(|s| {
+                let (at, say) = s.split_once('|').ok_or_else(|| format!("--step {s:?}: use SELECTOR|what you say there"))?;
+                Ok(json!({"at": at.trim(), "say": say.trim()}))
+            }).collect::<Result<_, String>>()?;
+            let seen = seen || !steps.is_empty();
             let options: Vec<Value> = options.iter().map(|o| {
                 let (id, rest) = o.split_once('=').ok_or_else(|| format!("--option {o:?}: use id=label"))?;
                 let (label, does) = rest.split_once('|').unwrap_or((rest, ""));
                 Ok(json!({"id": id.trim(), "label": label.trim(), "does": does.trim()}))
             }).collect::<Result<_, String>>()?;
             let anchor = at.map(|sel| json!({"selector": sel})).unwrap_or(Value::Null);
-            let body = json!({"title": q, "options": options, "seen": seen, "recommend": recommend, "why": why, "anchor": anchor, "context": context, "by": by});
+            let body = json!({"title": q, "options": options, "steps": steps, "seen": seen, "recommend": recommend, "why": why, "anchor": anchor, "context": context, "by": by});
             let ev = send("POST", &api(&format!("/{}/asks", id(&name)?)), body)?;
             if !wait {
                 return report(ev);
@@ -527,6 +532,21 @@ fn run_with_start(mut cli: Cli, start: impl FnOnce(&str, bool) -> Result<(), Str
             for c in &comments {
                 let comment = store::Comment::deserialize(c).map_err(|e| e.to_string())?;
                 output(format_args!("on you   {}\n", comment_line(c["jelly"].as_str().unwrap_or("?"), &comment)))?;
+            }
+            Ok(())
+        }
+        Cmd::Decided { all } => {
+            let p = if all { String::new() } else { project() };
+            let decided = get(&format!("{}/api/decided?project={}", cli.url, encode(&p)))?;
+            if json {
+                return print(decided);
+            }
+            let items = decided.as_array().map(Vec::as_slice).unwrap_or_default();
+            if items.is_empty() {
+                return output(format_args!("Nothing decided yet{}.\n", if p.is_empty() { String::new() } else { format!(" in project {p} (--all for every project)") }));
+            }
+            for item in items {
+                output(format_args!("{}\n", decided_line(item)?))?;
             }
             Ok(())
         }
@@ -1195,6 +1215,9 @@ fn write_inbox(output: &mut impl Write, project: &str, hook: bool, batch: &store
             writeln!(output, "- {line}")?;
         }
         writeln!(output, "Details: `jelly state NAME`, `jelly waiting`. Answer on a comment with `jelly reply`.")?;
+        if batch.events.iter().any(|i| i.event.args.as_ref().is_some_and(|a| a["anchor"]["hand"].is_object())) {
+            writeln!(output, "A change by hand is on the page but not in your jelly: put it in the view (`jelly shape`), or in the state when the text comes from there (`jelly set`), then `jelly reply NAME ID \"…\" --resolve`.")?;
+        }
     }
     output.flush()
 }
@@ -1341,7 +1364,28 @@ fn ask_line(jelly: &str, round: &Value, questions: usize, since: &str) -> String
 /// One comment and its thread, for an agent's to-do list.
 fn comment_line(jelly: &str, c: &store::Comment) -> String {
     let thread = c.replies.last().map(|last| format!(" · {} repl{}, last by {}: {:?}", c.replies.len(), if c.replies.len() == 1 { "y" } else { "ies" }, last.by, last.text)).unwrap_or_default();
-    format!("{jelly}  {} on {}{}: {:?}{thread}{}", c.id, store::comment_place(&c.anchor), store::named(&c.by), c.text, if c.resolved { " (resolved)" } else { "" })
+    format!("{jelly}  {} on {}{}: {:?}{}{thread}{}", c.id, store::comment_place(&c.anchor), store::named(&c.by), c.text, store::comment_detail(&c.anchor), if c.resolved { " (resolved)" } else { "" })
+}
+
+/// One item of `/api/decided`: `sasha:plan  3 days ago  "Which hero?" → Quiet white: "keep the button blue"`,
+/// or `sasha:plan  just now  #cta: Moved it before "Reviews" (#reviews)`.
+fn decided_line(item: &Value) -> Result<String, String> {
+    let (jelly, by) = (item["jelly"].as_str().unwrap_or("?"), store::named(item["by"].as_str().unwrap_or("")));
+    let when = server::ago(item["at_ms"].as_u64().unwrap_or(0));
+    if item["comment"].is_object() {
+        let c = store::Comment::deserialize(&item["comment"]).map_err(|e| e.to_string())?;
+        return Ok(format!("{jelly}  {when}  {}: {}{by}", store::comment_place(&c.anchor), c.text));
+    }
+    let ask = store::Ask::deserialize(&item["ask"]).map_err(|e| e.to_string())?;
+    let answer = ask.answer.as_ref().ok_or("the daemon listed an ask nobody answered")?;
+    let pick = answer.option.as_deref().map(|id| ask.options.iter().find(|o| o.id == id).map_or(id, |o| if o.label.is_empty() { id } else { &o.label }));
+    let what = match (pick, answer.text.is_empty()) {
+        (Some(p), true) => p.to_string(),
+        (Some(p), false) => format!("{p}: {:?}", answer.text),
+        (None, false) => format!("{:?}", answer.text),
+        (None, true) => "seen".into(),
+    };
+    Ok(format!("{jelly}  {when}  {:?} → {what}{by}", ask.title))
 }
 
 /// The change that ended `jelly hear --wait`, in one line.
