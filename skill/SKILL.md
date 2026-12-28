@@ -115,6 +115,21 @@ Leave the next agent a line with `jelly note plan "…"`.
 
 In Codex use `jelly hear --wake plan` and end your turn.
 
+## Work on their running app
+
+When the thing to change already runs, do not rebuild it as a jelly. Put jelly on it:
+
+```bash
+jelly wrap app http://localhost:5173       # prints the address to give them
+jelly look app --on /pricing               # one route, desktop and phone
+jelly ask app "Which headline?" --on / --at "#hero-title" --option …
+```
+
+They use their app as normal, and comment on it or change it by hand on any route.
+`jelly hear` gives the route, the words and, where the framework tells, the source
+file. Make the change in the app's source, let `jelly look app --on PATH` say "in the
+app now", then `jelly reply app c3 "Done" --resolve`. More in `reference.md`.
+
 ## Prove
 
 They judge proof, not code. `jelly film` uses a page with a real mouse and ends in
