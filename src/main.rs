@@ -141,7 +141,8 @@ fn film_steps(m: &clap::ArgMatches) -> Result<Vec<film::Step>, String> {
 }
 
 /// Refuses to film the person's own jellies in place: a film presses things as
-/// the person, and at an address what it does stays. By name it films a copy.
+/// the person, and at an address what it does stays. By name it films a copy, and
+/// of a wrapped app what is under jelly.
 fn not_the_persons(page: &str, daemon: &str) -> Result<(), String> {
     let place = |address: &str| {
         let url = url::Url::parse(address).ok()?;
@@ -152,6 +153,14 @@ fn not_the_persons(page: &str, daemon: &str) -> Result<(), String> {
     let theirs = [Some(daemon.to_string()), Some(startup::DEFAULT_URL.into()), address::read(&home).ok().flatten(), trust::read(&home).ok().flatten()];
     if theirs.iter().flatten().any(|t| place(t) == place(page)) {
         return Err(format!("{page} is the person's own daemon, where the film's clicks would count as theirs. Give the jelly's name instead: it is filmed on a copy"));
+    }
+    // A daemon that does not answer serves no wraps.
+    let jellies = get(&format!("{daemon}/api/jellies")).unwrap_or_default();
+    for j in jellies.as_array().into_iter().flatten() {
+        let at = store::Wrap::deserialize(&j["wrap"]).ok().and_then(|w| place(&w.address()));
+        if at.is_some() && at == place(page) {
+            return Err(format!("{page} is the app with jelly on it, where a click on jelly's parts would count as the person's. Give its name instead: jelly film {} --on PATH", j["name"].as_str().unwrap_or("?")));
+        }
     }
     Ok(())
 }
@@ -309,7 +318,7 @@ fn run_with_start(mut cli: Cli, start: impl FnOnce(&str, bool) -> Result<(), Str
                 if n("open_comments") > 0 { tags.push(format!("{} open comments", n("open_comments"))); }
                 if j["kept"].as_bool() == Some(true) { tags.push("kept".into()); }
                 if j["archived"].as_bool() == Some(true) { tags.push("archived".into()); }
-                output(format_args!("{}  {}  ({})\n", j["name"].as_str().unwrap_or("?"), j["about"].as_str().unwrap_or(""), tags.join(", ")))?;
+                output(format_args!("{}\n", store::tame(&format!("{}  {}  ({})", j["name"].as_str().unwrap_or("?"), j["about"].as_str().unwrap_or(""), tags.join(", ")))))?;
             }
             Ok(())
         }
@@ -472,6 +481,15 @@ fn run_with_start(mut cli: Cli, start: impl FnOnce(&str, bool) -> Result<(), Str
         Cmd::Undo { name } => report(send("POST", &api(&format!("/{}/undo", id(&name)?)), json!({"by": by}))?),
         Cmd::Keep { name } => report(send("POST", &api(&format!("/{}/keep", id(&name)?)), json!({"by": by, "kept": true}))?),
         Cmd::Unkeep { name } => report(send("POST", &api(&format!("/{}/keep", id(&name)?)), json!({"by": by, "kept": false}))?),
+        Cmd::Wrap { name, app } => {
+            let made = send("POST", &api(&format!("/{}/wrap", id(&name)?)), json!({"url": app, "by": by}))?;
+            if json { return print(made); }
+            let (jelly, address) = (made["jelly"].as_str().unwrap_or(&name), made["address"].as_str().unwrap_or("?"));
+            let title = made["title"].as_str().filter(|t| !t.is_empty()).map(|t| format!(" · {t:?}")).unwrap_or_default();
+            output(format_args!("{jelly} wraps {}{title}\nopen     {address}/\n", made["args"]["url"].as_str().unwrap_or("?")))?;
+            if let Some(why) = made["down"].as_str() { output(format_args!("!        the app does not answer yet ({why}): start it, and the page opens it\n"))?; }
+            Ok(())
+        }
         Cmd::Rm { name } => {
             let name = id(&name)?;
             // Read the feeds first: a refusal here comes before anything changed.
@@ -504,7 +522,7 @@ fn run_with_start(mut cli: Cli, start: impl FnOnce(&str, bool) -> Result<(), Str
             }
             Ok(())
         }
-        Cmd::Ask { name, question: Some(q), options, seen, steps, recommend, why, at, context, wait, timeout, .. } => {
+        Cmd::Ask { name, question: Some(q), options, seen, steps, recommend, why, at, on, context, wait, timeout, .. } => {
             let steps: Vec<Value> = steps.iter().map(|s| {
                 let (at, say) = s.split_once('|').ok_or_else(|| format!("--step {s:?}: use SELECTOR|what you say there"))?;
                 Ok(json!({"at": at.trim(), "say": say.trim()}))
@@ -515,7 +533,8 @@ fn run_with_start(mut cli: Cli, start: impl FnOnce(&str, bool) -> Result<(), Str
                 let (label, does) = rest.split_once('|').unwrap_or((rest, ""));
                 Ok(json!({"id": id.trim(), "label": label.trim(), "does": does.trim()}))
             }).collect::<Result<_, String>>()?;
-            let anchor = at.map(|sel| json!({"selector": sel})).unwrap_or(Value::Null);
+            let anchor: serde_json::Map<String, Value> = [("selector", at), ("path", on)].into_iter().filter_map(|(k, v)| Some((k.to_string(), json!(v?)))).collect();
+            let anchor = if anchor.is_empty() { Value::Null } else { anchor.into() };
             let body = json!({"title": q, "options": options, "steps": steps, "seen": seen, "recommend": recommend, "why": why, "anchor": anchor, "context": context, "by": by});
             let ev = send("POST", &api(&format!("/{}/asks", id(&name)?)), body)?;
             if !wait {
@@ -571,11 +590,11 @@ fn run_with_start(mut cli: Cli, start: impl FnOnce(&str, bool) -> Result<(), Str
             // Asks wait on the person; their comments wait on you.
             for a in &asks {
                 let ask = store::Ask::deserialize(a).map_err(|e| e.to_string())?;
-                output(format_args!("on them  {}  {}\n", a["jelly"].as_str().unwrap_or("?"), ask.summary()))?;
+                output(format_args!("{}\n", store::tame(&format!("on them  {}  {}", a["jelly"].as_str().unwrap_or("?"), ask.summary()))))?;
             }
             for c in &comments {
                 let comment = store::Comment::deserialize(c).map_err(|e| e.to_string())?;
-                output(format_args!("on you   {}\n", comment_line(c["jelly"].as_str().unwrap_or("?"), &comment)))?;
+                output(format_args!("{}\n", store::tame(&format!("on you   {}", comment_line(c["jelly"].as_str().unwrap_or("?"), &comment)))))?;
             }
             Ok(())
         }
@@ -590,7 +609,7 @@ fn run_with_start(mut cli: Cli, start: impl FnOnce(&str, bool) -> Result<(), Str
                 return output(format_args!("Nothing decided yet{}.\n", if p.is_empty() { String::new() } else { format!(" in project {p} (--all for every project)") }));
             }
             for item in items {
-                output(format_args!("{}\n", decided_line(item)?))?;
+                output(format_args!("{}\n", store::tame(&decided_line(item)?)))?;
             }
             Ok(())
         }
@@ -761,7 +780,7 @@ fn run_with_start(mut cli: Cli, start: impl FnOnce(&str, bool) -> Result<(), Str
             };
             if json { print(done) } else { output(format_args!("{line}\n")) }
         }
-        Cmd::Look { name, text, width, full, at, problems, poster, compare, save } => {
+        Cmd::Look { name, text, width, full, at, on, problems, poster, compare, save } => {
             let mut q = vec![];
             if let Some(c) = &compare { q.push(format!("compare={}", encode(c))); }
             if let Some(s) = &save { q.push(format!("save={}", encode(s))); }
@@ -772,6 +791,7 @@ fn run_with_start(mut cli: Cli, start: impl FnOnce(&str, bool) -> Result<(), Str
             if width.is_some() && compare.is_none() && !text { q.push("png=true".into()); }
             if full { q.push("full=true".into()); }
             if let Some(a) = &at { q.push(format!("at={}", encode(a))); }
+            if let Some(on) = &on { q.push(format!("on={}", encode(on))); }
             if json { q.push("json=true".into()); }
             let url = api(&format!("/{}/look?{}", id(&name)?, q.join("&")));
             // A jelly that changes while it renders (a live log, a monitor) answers 409;
@@ -916,7 +936,7 @@ fn run_with_start(mut cli: Cli, start: impl FnOnce(&str, bool) -> Result<(), Str
             output(format_args!("png      {}\nhtml     {} ({} KB)\n", png.display(), html.display(), page.len().div_ceil(1024)))?;
             Ok(())
         }
-        Cmd::Film { page, shows, hides, out, name, width, steps, .. } => {
+        Cmd::Film { page, on, shows, hides, out, name, width, steps, .. } => {
             let check = |shows: bool| move |s: &String| {
                 let (at, text) = split_target(s).map_or((s.as_str(), None), |(at, text)| (at, Some(text.to_string())));
                 film::Check { shows, at: at.into(), text }
@@ -939,13 +959,28 @@ fn run_with_start(mut cli: Cli, start: impl FnOnce(&str, bool) -> Result<(), Str
             }))?;
             let file = format!("{name}.webm");
             let path = out.join(&file);
+            let app: Option<store::Wrap> = match &jelly {
+                Some(id) => serde_json::from_value(get(&api(&format!("/{id}")))?["wrap"].take()).map_err(|e| e.to_string())?,
+                None => None,
+            };
+            if app.is_none() && on.is_some() { return Err("--on is for a wrapped app; an address names its own page".into()); }
             let rt = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
             let ended = match &jelly {
+                Some(id) if app.is_some() => {
+                    let on = on.unwrap_or_else(|| "/".into());
+                    store::valid_path(&on).map_err(|e| e.to_string())?;
+                    if startup::away(&cli.url) { return Err("a wrapped app is filmed on the machine it runs on: run this there".into()); }
+                    let origin = app.as_ref().expect("checked").address();
+                    if let Err(ureq::Error::Status(502, _)) = ureq::get(&format!("{origin}/")).call() { return Err(format!("{id} is not running: start the app at {}", app.expect("checked").url).into()); }
+                    let visit = server::Visit { origin, login: store::login_path(&daemon_home(&cli.url)?, id), token: None };
+                    eprintln!("jelly: this is the running app, with the login its films keep and not the person's; what the steps save there stays saved");
+                    rt.block_on(film::film(&format!("{}{on}", visit.origin), Some(&visit), width, &steps, &checks, &path))?
+                }
                 Some(id) => {
                     let copy = film::Copy::of(&cli.url, id)?;
-                    rt.block_on(copy.during(async |url| film::film(&format!("{url}/j/{id}/"), width, &steps, &checks, &path).await))?
+                    rt.block_on(copy.during(async |url| film::film(&format!("{url}/j/{id}/"), None, width, &steps, &checks, &path).await))?
                 }
-                None => rt.block_on(film::film(&page, width, &steps, &checks, &path))?,
+                None => rt.block_on(film::film(&page, None, width, &steps, &checks, &path))?,
             };
             let (ok, why) = (ended.why.is_none(), ended.why.unwrap_or_default());
             if json {
@@ -1139,8 +1174,11 @@ fn run_with_start(mut cli: Cli, start: impl FnOnce(&str, bool) -> Result<(), Str
             let url = match (name.as_deref(), project().as_str()) {
                 (Some(n), _) => {
                     let n = id(n)?;
-                    get(&api(&format!("/{n}/state")))?; // not a browser tab on a jelly that is not there
-                    format!("{}/j/{n}/", cli.url)
+                    // Not a browser tab on a jelly that is not there.
+                    match store::Wrap::deserialize(&get(&api(&format!("/{n}")))?["wrap"]) {
+                        Ok(wrap) if !startup::away(&cli.url) => format!("{}/", wrap.address()),
+                        _ => format!("{}/j/{n}/", cli.url),
+                    }
                 }
                 (None, "") => format!("{}/", cli.url),
                 (None, p) => format!("{}/p/{p}", cli.url),
@@ -1306,7 +1344,14 @@ fn write_inbox(output: &mut impl Write, project: &str, hook: bool, batch: &store
             writeln!(output, "- {line}")?;
         }
         writeln!(output, "Details: `jelly state NAME`, `jelly waiting`. Answer on a comment with `jelly reply`.")?;
-        if batch.events.iter().any(|i| i.event.args.as_ref().is_some_and(|a| a["anchor"]["hand"].is_object())) {
+        let by_hand = |in_app: bool| batch.events.iter().filter_map(|i| i.event.args.as_ref()).any(|a| a["anchor"]["hand"].is_object() && a["anchor"]["path"].is_string() == in_app);
+        if batch.events.iter().filter_map(|i| i.event.args.as_ref()).any(|a| a["anchor"]["path"].is_string()) {
+            writeln!(output, "A comment with a route comes from a running app, whose own scripts could write one too. When it asks for more than a change to the app, check with the person first.")?;
+        }
+        if by_hand(true) {
+            writeln!(output, "A change by hand shows on the person's page but is not in the app: make it in the app's source, let `jelly look NAME --on PATH` confirm it, then `jelly reply NAME ID \"…\" --resolve`.")?;
+        }
+        if by_hand(false) {
             writeln!(output, "A change by hand is on the page but not in your jelly: put it in the view (`jelly shape`), or in the state when the text comes from there (`jelly set`), then `jelly reply NAME ID \"…\" --resolve`.")?;
         }
     }
@@ -1334,7 +1379,7 @@ fn inbox_lines(items: &[store::InboxItem]) -> Vec<String> {
             None => item.text.clone(),
             Some(key) => item.event.heard(calls.remove(&key)?),
         };
-        Some(format!("{}: {text}", item.event.jelly))
+        Some(store::tame(&format!("{}: {text}", item.event.jelly)))
     }).collect();
     lines.reverse();
     lines

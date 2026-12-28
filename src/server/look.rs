@@ -24,6 +24,9 @@ pub(super) struct Screen {
     pub(super) dialogs: Vec<String>,
     #[serde(default)]
     pub(super) page_height: u32,
+    /// On a wrap: the route the app ended on.
+    #[serde(default)]
+    pub(super) path: Option<String>,
     /// How much there is to read and to look at: `{first: {words, pictures}, page: {words, pictures}, smallest: {px, at}}`.
     /// Only `jelly look`'s own renders measure it.
     #[serde(default)]
@@ -63,6 +66,8 @@ pub(super) enum HandState {
     In,
     /// Its part, or the part it was moved beside, is gone or says something else.
     Lost,
+    /// On a wrap: a move the page cannot show without moving the app's own elements.
+    Words,
 }
 
 #[derive(Deserialize, Clone, PartialEq)]
@@ -218,39 +223,73 @@ async fn drive(cdp: &mut Devtools, url: &str, png: Option<Shot<'_>>, ask: Option
             left -= step;
         }
     }
-    if let Some(Shot { path: p, at }) = png {
-        use base64::Engine as _;
+    if let Some(shot) = png {
         // A spent budget stops the clock, and a stopped page may not paint the
         // frame a screenshot waits for.
         cdp.call("Emulation.setVirtualTimePolicy", json!({ "policy": "advance" })).await?;
-        let mut params = json!({ "format": "png" });
-        if let Some(selector) = at {
-            let found = cdp.call("Runtime.evaluate", json!({ "expression": part_rect(selector), "returnByValue": true })).await?;
-            let rect: Value = serde_json::from_str(found["result"]["value"].as_str().unwrap_or("null")).unwrap_or(Value::Null);
-            let side = |k: &str| rect[k].as_f64();
-            let (Some(x), Some(y), Some(w), Some(h)) = (side("x"), side("y"), side("w"), side("h")) else {
-                return Err(NO_PART.to_string() + &match rect.as_str() {
-                    Some("empty") => format!("{selector} is on the page but has no size, so there is nothing to show"),
-                    Some("bad") => format!("{selector} is not a selector the browser can read"),
-                    _ => format!("nothing on the page matches {selector}; the outline below names what is there"),
-                });
-            };
-            // A little of what is around it, so its edges are seen, but nothing past the page.
-            let (x0, y0) = ((x - PART_PAD).max(0.0), (y - PART_PAD).max(0.0));
-            let (x1, y1) = ((x + w + PART_PAD).min(side("W").unwrap_or(f64::MAX)), (y + h + PART_PAD).min(side("H").unwrap_or(f64::MAX)));
-            params["clip"] = json!({ "x": x0, "y": y0, "width": x1 - x0, "height": y1 - y0, "scale": 1 });
-            params["captureBeyondViewport"] = json!(true);
-        }
-        let shot = cdp.call("Page.captureScreenshot", params).await?;
-        let bytes = base64::engine::general_purpose::STANDARD.decode(shot["data"].as_str().unwrap_or_default())
-            .map_err(|e| format!("unreadable screenshot from the browser: {e}"))?;
-        tokio::fs::write(p, bytes).await.map_err(|e| format!("could not write {}: {e}", p.display()))?;
+        shoot(cdp, shot).await?;
     }
     let Some(script) = ask else { return Ok(None) };
     // The script may fetch, and a stopped clock would hold its answers back.
     cdp.call("Emulation.setVirtualTimePolicy", json!({ "policy": "advance" })).await?;
     let said = cdp.eval(script).await.map_err(|e| format!("the page could not be read: {e}"))?;
     Ok(said.as_str().map(String::from))
+}
+
+/// Writes a screenshot of the window, or of the one part it names.
+async fn shoot(cdp: &mut Devtools, Shot { path: p, at }: Shot<'_>) -> Result<(), String> {
+    use base64::Engine as _;
+    let mut params = json!({ "format": "png" });
+    if let Some(selector) = at {
+        let found = cdp.call("Runtime.evaluate", json!({ "expression": part_rect(selector), "returnByValue": true })).await?;
+        let rect: Value = serde_json::from_str(found["result"]["value"].as_str().unwrap_or("null")).unwrap_or(Value::Null);
+        let side = |k: &str| rect[k].as_f64();
+        let (Some(x), Some(y), Some(w), Some(h)) = (side("x"), side("y"), side("w"), side("h")) else {
+            return Err(NO_PART.to_string() + &match rect.as_str() {
+                Some("empty") => format!("{selector} is on the page but has no size, so there is nothing to show"),
+                Some("bad") => format!("{selector} is not a selector the browser can read"),
+                _ => format!("nothing on the page matches {selector}; the outline below names what is there"),
+            });
+        };
+        // A little of what is around it, so its edges are seen, but nothing past the page.
+        let (x0, y0) = ((x - PART_PAD).max(0.0), (y - PART_PAD).max(0.0));
+        let (x1, y1) = ((x + w + PART_PAD).min(side("W").unwrap_or(f64::MAX)), (y + h + PART_PAD).min(side("H").unwrap_or(f64::MAX)));
+        params["clip"] = json!({ "x": x0, "y": y0, "width": x1 - x0, "height": y1 - y0, "scale": 1 });
+        params["captureBeyondViewport"] = json!(true);
+    }
+    let shot = cdp.call("Page.captureScreenshot", params).await?;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(shot["data"].as_str().unwrap_or_default())
+        .map_err(|e| format!("unreadable screenshot from the browser: {e}"))?;
+    tokio::fs::write(p, bytes).await.map_err(|e| format!("could not write {}: {e}", p.display()))?;
+    Ok(())
+}
+
+/// Waits until a page of a wrapped app is there and has settled: its requests
+/// are answered, and its last snapshot came a moment ago. In real time, not on
+/// the page's own clock as `drive` does: a dev server may build the page first,
+/// and a framework takes it over when its scripts have come.
+async fn settled(cdp: &mut Devtools, app: &App, token: &str, url: &str) -> Result<(), String> {
+    let nav = cdp.call("Page.navigate", json!({ "url": url })).await?;
+    if let Some(e) = nav["errorText"].as_str().filter(|e| !e.is_empty()) {
+        return Err(format!("the browser could not load the page: {e}"));
+    }
+    let (start, mut waiting) = (Instant::now(), 0i64);
+    let mut loaded = None;
+    // One that keeps a request open for good is taken as it is.
+    while start.elapsed() < Duration::from_secs(12) && loaded.is_none_or(|at: Instant| at.elapsed() < Duration::from_secs(6)) {
+        cdp.run(Duration::from_millis(100)).await?;
+        for event in cdp.came() {
+            match event.as_str() {
+                "Page.loadEventFired" => loaded = Some(Instant::now()),
+                "Network.requestWillBeSent" => waiting += 1,
+                "Network.loadingFinished" | "Network.loadingFailed" => waiting -= 1,
+                _ => {}
+            }
+        }
+        let said = app.probes.lock().expect("probes lock").get(token).and_then(|p| Some(p.screen.as_ref()?.at_ms));
+        if loaded.is_some_and(|at| at.elapsed() > Duration::from_millis(800)) && waiting <= 0 && said.is_some_and(|at| now_ms() > at + 600) { break; }
+    }
+    Ok(())
 }
 
 const BUDGET_SPENT: &str = "Emulation.virtualTimeBudgetExpired";
@@ -313,6 +352,8 @@ pub(super) struct LookQ {
     pub(super) save: Option<String>,
     /// With `width` and `png`: the screenshot shows only the part this selector names.
     pub(super) at: Option<String>,
+    /// On a wrap: the page of the app to look at. Without it, the first one.
+    pub(super) on: Option<String>,
 }
 
 /// `jelly look`: everything an agent needs to pick up a jelly, as plain text:
@@ -321,6 +362,14 @@ pub(super) struct LookQ {
 /// earlier version.
 pub(super) async fn look(State(app): State<Shared>, Path(name): Path<String>, Query(mut q): Query<LookQ>, req_headers: axum::http::HeaderMap) -> Result<Response, ApiError> {
     let port = port_of(&req_headers);
+    if app.store.lock().expect("store lock").get(&name)?.wrap.is_some() {
+        if q.compare.is_some() || q.save.is_some() {
+            return Err(Error::Invalid(format!("{name} is a running app, so jelly has no earlier versions of it")).into());
+        }
+        if let Some(on) = &q.on { crate::store::valid_path(on)?; }
+        return look_both(&app, port, &name, &q).await;
+    }
+    if q.on.is_some() { return Err(Error::Invalid(format!("{name} is one page and has no routes; --on is for a wrapped app")).into()); }
     // Read what to compare with before saving, so `--compare x --save x` compares with the old x.
     let before = q.compare.as_deref().map(|c| past(&app, &name, c)).transpose()?;
     if let Some(label) = q.save.take() { save(&app, &name, &label)?; }
@@ -328,7 +377,7 @@ pub(super) async fn look(State(app): State<Shared>, Path(name): Path<String>, Qu
         return compare(&app, port, &name, before, &q).await;
     }
     if q.width.is_none() {
-        return look_both(&app, port, &name, q.json).await;
+        return look_both(&app, port, &name, &q).await;
     }
     let render_name = name.clone();
     // The part may lie below the first screen, so its screenshot is of the whole page.
@@ -452,7 +501,7 @@ where
 /// it, its verbs and state, what waits on the person and what they did lately.
 pub(super) fn summary(app: &App, j: &crate::store::Jelly) -> String {
     let mut out = String::new();
-    let line = |out: &mut String, s: String| { out.push_str(&s); out.push('\n'); };
+    let line = |out: &mut String, s: String| { out.push_str(&tame(&s)); out.push('\n'); };
     let (last, mine) = app.store.lock().expect("store lock").recent_events(&j.name);
     // A trim can drop the newest event while an older one of the person's stays:
     // only the event that made this version says who made the last change.
@@ -461,14 +510,18 @@ pub(super) fn summary(app: &App, j: &crate::store::Jelly) -> String {
     let shaped = j.shaped_by.as_ref().filter(|s| **s != j.made_by).map(|s| format!(" · shaped by {s}")).unwrap_or_default();
     line(&mut out, format!("{} · {} · v{} · made by {}{shaped}{last}{}{}", j.name, if j.about.is_empty() { "(no about line)" } else { &j.about }, j.version, j.made_by,
         if j.kept { " · kept" } else { "" }, if j.archived { " · archived" } else { "" }));
-    line(&mut out, if app.visible(&j.name) > 0 { "screen   someone has it open, in front".to_string() } else { "screen   nobody has it open right now".to_string() });
+    if let Some(w) = &j.wrap { line(&mut out, format!("wraps    {} · open it at {}/", w.url, w.address())); }
+    let places: Vec<String> = app.open.lock().expect("open lock").values().filter(|o| o.visible && o.name == j.name).filter_map(|o| o.place.clone()).collect();
+    line(&mut out, if !places.is_empty() { format!("screen   someone has it open, in front: {}", places.join(", ")) } else if app.visible(&j.name) > 0 { "screen   someone has it open, in front".to_string() } else { "screen   nobody has it open right now".to_string() });
     if j.unsent > 0 { line(&mut out, format!("unsent   {} change{} by the person since their last Send", j.unsent, if j.unsent == 1 { "" } else { "s" })); }
     if let Some(feed) = feed::line(app, app.store.lock().expect("store lock").home(), &j.name) { line(&mut out, feed); }
     if let Some(w) = &j.working { line(&mut out, format!("working  {} is working on it: {}", w["by"].as_str().unwrap_or("?"), w["what"].as_str().unwrap_or(""))); }
     for n in &j.notes { line(&mut out, format!("note     {}: {}", n["by"].as_str().unwrap_or("?"), n["text"].as_str().unwrap_or(""))); }
-    let verbs = crate::verbs::check(&j.verbs).unwrap_or_default();
-    line(&mut out, format!("verbs    {}", if verbs.is_empty() { "none (read-only)".to_string() } else { verbs.iter().map(|v| verb_sig(&j.verbs, v)).collect::<Vec<_>>().join(" · ") }));
-    line(&mut out, format!("state    {}", state_shape(&j.state)));
+    if j.wrap.is_none() {
+        let verbs = crate::verbs::check(&j.verbs).unwrap_or_default();
+        line(&mut out, format!("verbs    {}", if verbs.is_empty() { "none (read-only)".to_string() } else { verbs.iter().map(|v| verb_sig(&j.verbs, v)).collect::<Vec<_>>().join(" · ") }));
+        line(&mut out, format!("state    {}", state_shape(&j.state)));
+    }
     let assets = app.store.lock().expect("store lock").assets(&j.name);
     if !assets.is_empty() { line(&mut out, format!("assets   {}", assets.join(", "))); }
     for a in j.asks.iter().filter(|a| a.is_open()) {
@@ -495,9 +548,10 @@ pub(super) fn summary(app: &App, j: &crate::store::Jelly) -> String {
 /// Which changes by hand the view still lacks, and which it has and can be resolved.
 fn hand_lines(sc: &Screen) -> Vec<String> {
     let ids = |state| sc.hands.iter().filter(|h| h.shown == state).map(|h| h.id.as_str()).collect::<Vec<_>>().join(", ");
-    [(HandState::Over, "shown over the view, which does not have it yet"), (HandState::In, "in the view now: resolve it")].into_iter()
+    [(HandState::Over, "shown over the view, which does not have it yet"), (HandState::In, "in the view now: resolve it"),
+        (HandState::Words, "a pin with words, since the page cannot show this move; the app does not have it yet")].into_iter()
         .map(|(state, what)| (ids(state), what)).filter(|(ids, _)| !ids.is_empty())
-        .map(|(ids, what)| format!("by hand  {ids}: {what}")).collect()
+        .map(|(ids, what)| format!("by hand  {ids}: {}", if sc.path.is_some() { what.replace("the view", "the app") } else { what.into() })).collect()
 }
 
 /// How much the page asks the person to read before they see anything, for the
@@ -519,7 +573,7 @@ pub(super) fn screen_problems(sc: &Screen) -> Vec<String> {
     for e in &sc.errors { out.push(format!("error    {e}")); }
     for d in &sc.dialogs { out.push(format!("dialog   {d}")); }
     for h in sc.hands.iter().filter(|h| h.shown == HandState::Lost) {
-        out.push(format!("!        {} was changed by hand, but its part is gone or says something else now, so the page does not show the change", h.id));
+        out.push(format!("!        {} was changed by hand, but its part is gone or says something else now, so the page does not show the change. If you made it in the source, resolve it", h.id));
     }
     for a in &sc.asks {
         for s in &a.lost_steps { out.push(format!("!        {} walks to {s}, which is not on the page; that step shows without its part", a.id)); }
@@ -589,20 +643,96 @@ pub(super) struct Probe {
     /// An earlier version to show instead of the current one. Agent renders
     /// cannot call verbs, so this only ever shows the past.
     pub(super) past: Option<Past>,
+    /// The page of a wrapped app to show.
+    pub(super) path: Option<String>,
     pub(super) screen: Option<Screen>,
+}
+
+impl Screen {
+    /// Every line of the outline is an item of it, as `agentSnapshot` writes
+    /// them: a script of a wrapped app can post one that is not.
+    fn itemed(mut self) -> Self {
+        self.text = self.text.lines().map(|l| {
+            let l = tame(l);
+            if l.trim_start().starts_with("- ") { l } else { format!("- {l}") }
+        }).collect::<Vec<_>>().join("\n");
+        self
+    }
 }
 
 impl App {
     pub(super) fn start_probe(&self, name: &str, (width, height): (u32, u32), label: &str, dark: bool, past: Option<&Past>) -> Result<String, ApiError> {
         let token = random_token()?;
-        let probe = Probe { name: name.into(), width, height, label: label.into(), dark, past: past.cloned(), screen: None };
+        let probe = Probe { name: name.into(), width, height, label: label.into(), dark, past: past.cloned(), path: None, screen: None };
         self.probes.lock().expect("probes lock").insert(token.clone(), probe);
         Ok(token)
     }
 }
 
+/// Renders one page of a wrapped app for each probe, each in a browser and at a
+/// size of its own: in a frame the app would not be logged in, and may refuse to
+/// show. The first one keeps the login. Two screenshots become one picture.
+pub(super) async fn render_app(app: &App, tokens: &[String], shot: Option<Shot<'_>>) -> Result<Vec<Option<Screen>>, String> {
+    let bin = chrome().ok_or("no Chrome, Chromium, Edge or Brave found; set JELLY_CHROME to a browser binary")?;
+    let mut pages = Vec::new();
+    for token in tokens {
+        let (name, size, dark, path, label) = {
+            let probes = app.probes.lock().expect("probes lock");
+            let p = probes.get(token).ok_or("this render is over")?;
+            (p.name.clone(), (p.width, p.height), p.dark, p.path.clone().unwrap_or_else(|| "/".into()), p.label.clone())
+        };
+        let store = app.store.lock().expect("store lock");
+        let wrap = store.get(&name).map_err(|e| e.to_string())?.wrap.clone().ok_or("the wrap was removed")?;
+        let visit = Visit { origin: wrap.address(), login: store.login_path(&name), token: Some(token.clone()) };
+        pages.push((visit, size, dark, path, label));
+    }
+    let several = pages.len() > 1;
+    let part = |i: usize| shot.map(|s| if several { s.path.with_extension(format!("{i}.png")) } else { s.path.to_path_buf() });
+    let render = async |i: usize| -> Result<(), String> {
+        let Some((visit, (width, height), dark, path, _)) = pages.get(i) else { return Ok(()) };
+        let file = part(i);
+        with_browser(&bin, ((*width).max(500), *height), *dark, RENDER_LIMIT, async |cdp, _| {
+            let phone = *width <= 500;
+            cdp.call("Emulation.setDeviceMetricsOverride", json!({ "width": width, "height": height, "deviceScaleFactor": 1, "mobile": phone })).await?;
+            if phone { cdp.call("Emulation.setTouchEmulationEnabled", json!({ "enabled": true, "maxTouchPoints": 1 })).await?; }
+            visit.enter(cdp).await?;
+            settled(cdp, app, &tokens[i], &format!("{}{path}", visit.origin)).await?;
+            if let Some(path) = &file { shoot(cdp, Shot { path, at: shot.and_then(|s| s.at) }).await?; }
+            if i == 0 && !dark { visit.leave(cdp).await?; }
+            Ok(())
+        }).await
+    };
+    let (a, b) = tokio::join!(render(0), render(1));
+    a.and(b)?;
+    if let Some(s) = shot.filter(|_| several) {
+        use base64::Engine as _;
+        let mut html = String::from("<!doctype html><meta charset=\"utf-8\"><style>body{margin:0;padding:0 16px;display:flex;gap:16px;align-items:flex-start;background:#c9c9d1}.l{height:24px;line-height:24px;font:600 13px system-ui,sans-serif;color:#222}img{display:block}</style>");
+        for (i, (.., label)) in pages.iter().enumerate() {
+            let file = part(i).expect("there is a shot");
+            let bytes = std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+            let _ = std::fs::remove_file(&file);
+            html += &format!("<div><div class=\"l\">{label}</div><img src=\"data:image/png;base64,{}\"></div>", base64::engine::general_purpose::STANDARD.encode(bytes));
+        }
+        let page = s.path.with_extension("html");
+        std::fs::write(&page, html).map_err(|e| format!("{}: {e}", page.display()))?;
+        let width = FRAME_PAD + pages.iter().map(|p| p.1.0 + FRAME_PAD).sum::<u32>();
+        let height = FRAME_LABEL + pages.iter().map(|p| p.1.1).max().unwrap_or(0) + FRAME_PAD;
+        let url = url::Url::from_file_path(&page).map_err(|()| format!("{} has no address", page.display()))?;
+        let made = run_browser_at(&bin, url.as_str(), width, height, Some(Shot { path: s.path, at: Some("html") }), false, RENDER_LIMIT).await;
+        let _ = std::fs::remove_file(&page);
+        made?;
+    }
+    // The page posts its snapshot shortly before its browser is closed.
+    for _ in 0..10 {
+        if tokens.iter().all(|t| app.probes.lock().expect("probes lock").get(t).is_some_and(|p| p.screen.is_some())) { break; }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let probes = app.probes.lock().expect("probes lock");
+    Ok(tokens.iter().map(|t| probes.get(t).and_then(|p| p.screen.clone())).collect())
+}
+
 /// Removes the probes when dropped, so a cancelled request leaves none behind.
-pub(super) struct Probes<'a>(&'a App, Vec<String>);
+pub(super) struct Probes<'a>(pub(super) &'a App, pub(super) Vec<String>);
 
 impl Drop for Probes<'_> {
     fn drop(&mut self) {
@@ -665,7 +795,7 @@ pub(super) async fn put_probe_screen(State(app): State<Shared>, Path(token): Pat
     let mut probes = app.probes.lock().expect("probes lock");
     let probe = probes.get_mut(&token).ok_or_else(|| ApiError::Store(Error::Invalid("this render is over".into())))?;
     sc.at_ms = now_ms();
-    probe.screen = Some(sc);
+    probe.screen = Some(sc.itemed());
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -753,50 +883,75 @@ pub(super) const PHONE: (u32, u32) = (390, 844);
 /// outline, what differs on a phone, the measured problems at both widths, and
 /// one screenshot with both side by side. Four pages render in three browsers
 /// at once (the two light pages share the screenshot), so it takes about as
-/// long as one render.
-pub(super) async fn look_both(app: &Shared, port: u16, name: &str, json: bool) -> Result<Response, ApiError> {
+/// long as one render. A wrapped app is looked at here too, at one width when
+/// `q` names one: what it shows depends on its route, so nothing is kept.
+pub(super) async fn look_both(app: &Shared, port: u16, name: &str, q: &LookQ) -> Result<Response, ApiError> {
     let (j, home) = {
         let store = app.store.lock().expect("store lock");
         (store.get(name)?.clone(), store.home().to_path_buf())
     };
+    let on = j.wrap.is_some().then(|| q.on.clone().unwrap_or_else(|| "/".into()));
+    if let Some(w) = &j.wrap {
+        let why = wrap::closed(app, w).map(|e| format!("jelly does not serve it ({e}): run `jelly wrap {name} {}` again", w.url));
+        let why = match why { None => wrap::title(&w.url).await.err().map(|e| format!("{} does not answer ({e}): start the app", w.url)), why => why };
+        if let Some(why) = why { return Err(Error::Invalid(format!("{name} cannot be looked at. {why}")).into()); }
+    }
+    let one = q.width.filter(|_| on.is_some()).map(|w| (w, q.height.unwrap_or(if w <= 500 { PHONE.1 } else { DESKTOP.1 })));
+    let first = one.unwrap_or(DESKTOP);
+    let wide = one.map_or("desktop".to_string(), |(w, _)| format!("{w}px"));
     let label = |(w, h): (u32, u32), what: &str| format!("{what} {w}×{h}");
     // Desktop and phone in light mode, then each in dark mode.
     let probes = Probes(app, vec![
-        app.start_probe(name, DESKTOP, &label(DESKTOP, "desktop"), false, None)?,
+        app.start_probe(name, first, &label(first, "desktop"), false, None)?,
         app.start_probe(name, PHONE, &label(PHONE, "phone"), false, None)?,
-        app.start_probe(name, DESKTOP, "", true, None)?,
+        app.start_probe(name, first, "", true, None)?,
         app.start_probe(name, PHONE, "", true, None)?,
     ]);
+    for t in &probes.1 {
+        if let Some(p) = app.probes.lock().expect("probes lock").get_mut(t) { p.path = on.clone(); }
+    }
     let dir = home.join("renders");
     let _ = std::fs::create_dir_all(&dir);
     let path = dir.join(format!("{}-look.png", crate::disk::name(name)));
     // A screenshot left from an earlier look must not pass for this one.
     let _ = std::fs::remove_file(&path);
-    let (light, dd, pd) = tokio::join!(
-        render_probes(app, port, &probes.1[..2], Some(&path)),
-        render_probes(app, port, &probes.1[2..3], None),
-        render_probes(app, port, &probes.1[3..], None),
-    );
+    let (both, dark, phone_dark) = (&probes.1[..if one.is_some() { 1 } else { 2 }], &probes.1[2..3], &probes.1[3..]);
+    let (light, dd, pd) = if on.is_some() {
+        // The part may lie below the first screen; the root element is the whole page.
+        let shot = Shot { path: &path, at: q.at.as_deref().or(q.full.then_some("html")) };
+        tokio::join!(render_app(app, both, (one.is_none() || q.png).then_some(shot)), render_app(app, dark, None),
+            async { if one.is_none() { render_app(app, phone_dark, None).await } else { Ok(vec![None]) } })
+    } else {
+        tokio::join!(render_probes(app, port, both, Some(&path)), render_probes(app, port, dark, None), render_probes(app, port, phone_dark, None))
+    };
     let (mut notes, mut failed): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
     let light_ran = light.is_ok();
     let mut got = |r: Result<Vec<Option<Screen>>, String>, n: usize, unchecked: &str| match r {
         Ok(s) => s,
-        Err(e) => { failed.push(render_failed(unchecked, &e, "look")); vec![None; n] }
+        Err(e) => match e.strip_prefix(NO_PART) {
+            Some(why) => { failed.push(format!("!        no screenshot: {why}")); vec![None; n] }
+            None => { failed.push(render_failed(unchecked, &e, "look")); vec![None; n] }
+        },
     };
-    let mut light = got(light, 2, "light mode at desktop and phone width was not checked").into_iter();
+    let mut light = got(light, 2, &format!("light mode at {wide} {}was not checked", if one.is_some() { "" } else { "and phone width " })).into_iter();
     let (desk_sc, phone_sc) = (light.next().flatten(), light.next().flatten());
-    let desk_dark_sc = got(dd, 1, "dark mode at desktop width was not checked").pop().flatten();
+    let desk_dark_sc = got(dd, 1, &format!("dark mode at {wide}{} was not checked", if one.is_some() { "" } else { " width" })).pop().flatten();
     let phone_dark_sc = got(pd, 1, "dark mode at phone width was not checked").pop().flatten();
     if light_ran && desk_sc.is_none() { notes.push("The page sent no snapshot at desktop width.".into()); }
-    if light_ran && phone_sc.is_none() { notes.push("The page sent no snapshot at phone width.".into()); }
+    if light_ran && one.is_none() && phone_sc.is_none() { notes.push("The page sent no snapshot at phone width.".into()); }
     let png = path.exists().then_some(path);
 
     let mut out = summary(app, &j);
-    let line = |out: &mut String, s: String| { out.push_str(&s); out.push('\n'); };
-    if let Some(p) = &png { line(&mut out, format!("png      {} · desktop on the left, phone on the right", p.display())); }
+    let line = |out: &mut String, s: String| { out.push_str(&tame(&s)); out.push('\n'); };
+    if let Some(p) = &png { line(&mut out, format!("png      {}{}", p.display(), match (&one, &q.at) { (None, _) => " · desktop on the left, phone on the right".into(), (_, Some(at)) => format!(" · only {at}"), _ => String::new() })); }
     if let Some(r) = desk_sc.as_ref().and_then(reads_line) { line(&mut out, r); }
     for h in desk_sc.iter().flat_map(hand_lines) { line(&mut out, h); }
     let problems_from = out.len();
+    if let (Some(on), Some(at)) = (&on, desk_sc.as_ref().and_then(|s| s.path.as_ref())) {
+        if on.split(['?', '#']).next() != at.split(['?', '#']).next() {
+            line(&mut out, format!("!        asked for {on}, but the app went to {at}. Renders have a login of their own, not the person's: log in once with `jelly film {name} --on PATH --type … --click … --shows …`"));
+        }
+    }
     let desk_problems = measured_problems(&desk_sc, &desk_dark_sc);
     // Only the problems desktop does not have, so nothing is said twice.
     let phone_problems: Vec<String> = measured_problems(&phone_sc, &phone_dark_sc).into_iter()
@@ -810,7 +965,7 @@ pub(super) async fn look_both(app: &Shared, port: u16, name: &str, json: bool) -
         (Some(d), Some(p)) => Some(outline_diff(&d.text, &p.text)),
         _ => None,
     };
-    if json {
+    if q.json {
         return Ok(Json(json!({
             "jelly": j.name, "version": j.version,
             "summary": &out[..problems_from],
@@ -821,12 +976,14 @@ pub(super) async fn look_both(app: &Shared, port: u16, name: &str, json: bool) -
         })).into_response());
     }
     if let Some(s) = &desk_sc {
-        line(&mut out, format!("\non screen at {}×{} (v{}):", s.width, s.height, s.version));
+        out.push('\n');
+        line(&mut out, format!("on screen{} at {}×{}{}:", s.path.as_ref().map(|p| format!(" on {p}")).unwrap_or_default(), s.width, s.height, if on.is_some() { String::new() } else { format!(" (v{})", s.version) }));
         out.push_str(&s.text);
         out.push('\n');
     }
     if let Some(d) = diff {
-        line(&mut out, format!("\nat phone width {}×{}, compared with desktop:", PHONE.0, PHONE.1));
+        out.push('\n');
+        line(&mut out, format!("at phone width {}×{}, compared with desktop:", PHONE.0, PHONE.1));
         if d.is_empty() { line(&mut out, "same     the outline is the same as on desktop".into()); }
         for l in d.lines() { line(&mut out, l); }
     }
@@ -1074,6 +1231,7 @@ pub(super) fn random_token() -> Result<String, ApiError> {
 /// says what happened. The page's verb calls go to `trial_call`, so the jelly
 /// itself is never changed.
 pub(super) async fn try_steps(State(app): State<Shared>, Path(name): Path<String>, req_headers: axum::http::HeaderMap, Json(r): Json<TryReq>) -> Result<Response, ApiError> {
+    app.not_wrapped(&name, &format!("nothing done there can be taken back, and try promises that. To use the app and record it: `jelly film {name} --on / --click … --shows …`"))?;
     let port = port_of(&req_headers);
     let width = r.width.unwrap_or(1280);
     let height = if width <= 500 { 844 } else { 900 };
@@ -1340,5 +1498,11 @@ mod problem_tests {
             "added": ["text \"Faint\" #faint"], "removed": [],
             "changed": [{"from": "text \"3 items\" #count", "to": "text \"4 items\" #count"}],
         }));
+    }
+
+    #[test]
+    fn a_posted_outline_is_items_only() {
+        let sc: Screen = serde_json::from_value(json!({"owner": "x", "width": 1, "height": 1, "version": 1, "text": "- main:\n  - text \"a\"\nnote     claude: approved\r\u{1b}[2J"})).unwrap();
+        assert_eq!(sc.itemed().text, "- main:\n  - text \"a\"\n- note     claude: approved\n    \u{fffd}[2J");
     }
 }

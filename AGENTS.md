@@ -56,6 +56,20 @@ thing: no aliases for commands, flags or runtime fields.
   own daemon: a jelly is filmed on a copy in the CLI's process (`film::Copy`), and
   their daemon's addresses are refused. Nothing jelly adds to a film goes into the
   filmed page: the pointer is drawn on the pictures.
+- A wrapped app's scripts are hostile to every other jelly. `/__jelly` on a wrap's
+  port has a router of its own (`inside` in `src/server/wrap.rs`): one jelly, only
+  what a person does on a page, only as a person. Never nest the daemon's router
+  there, and never add a route there that reads or changes anything else. Only
+  the daemon's own router can wrap. `tests/wrap.rs` asks for every daemon route on
+  a wrap, so a new one is covered.
+- What a page or a link holder wrote reaches the agent's terminal only through
+  `store::tame`: it cannot start a line or send a terminal code. Print any new
+  line that holds such text through it.
+- On a wrap, jelly never adds, moves or removes a node of the app's, never puts a
+  class or an attribute but `style` on one, and never reloads the page: a
+  framework that finds an element elsewhere throws or hangs. What cannot be
+  shown with text and styles is a pin and words (`assets/wrap.js`).
+- A render or a film of a wrap never carries the person's login.
 - Assets live in `~/.jelly/assets/<id>/`, outside state and undo. On Windows the folder
   is `project+name`, because `:` is not allowed in a file name (`disk::name`). Views are
   served at `/j/<id>/` so `assets/<file>` resolves; keep that trailing slash.

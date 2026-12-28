@@ -2,7 +2,7 @@
 //! views. The jelly page people look at is itself an internal jelly named `page`.
 
 use crate::op::{Change, Op};
-use crate::store::{named, viewer, Error, Event, EventKind, InboxBatch, InboxCommit, InboxRequest, Past, Store, PAGE};
+use crate::store::{named, tame, viewer, Error, Event, EventKind, InboxBatch, InboxCommit, InboxRequest, Past, Store, PAGE};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::body::Bytes;
@@ -33,8 +33,11 @@ mod look;
 pub(crate) use look::capture;
 mod share;
 mod update;
+mod visit;
+pub(crate) use visit::Visit;
 mod wake;
 mod webm;
+mod wrap;
 
 pub(crate) use ask::AskAnchor;
 use ask::*;
@@ -58,6 +61,7 @@ static RUNTIME_JS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     with_css(include_str!("../assets/runtime.js"))
         .replace("\"__HANDS__\"", &part(include_str!("../assets/hands.js")))
         .replace("\"__WALK__\"", &part(include_str!("../assets/walk.js")))
+        .replace("\"__WRAP__\"", &part(include_str!("../assets/wrap.js")))
 });
 static SNAPSHOT_JS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| with_css(include_str!("../assets/snapshot.js")));
 const PAGE_VIEW: &str = include_str!("../assets/page.html");
@@ -88,6 +92,8 @@ struct App {
     feeds: Mutex<std::collections::HashMap<String, feed::FeedRun>>,
     /// The latest release and the update the person started. Memory only.
     update: Mutex<update::Status>,
+    /// The port of each wrapped app that is served, or why it is not. Memory only.
+    wraps: Mutex<std::collections::HashMap<u16, Result<(), String>>>,
     /// Held while a verb runs: verbs run one at a time.
     verbs: Mutex<()>,
     /// Set in the copy `jelly film` films: the daemon it was made of, whose
@@ -105,12 +111,14 @@ struct Open {
     name: String,
     visible: bool,
     notifies: bool,
+    /// On a wrap, the route and the width it shows: `/pricing · 1440 wide`.
+    place: Option<String>,
 }
 
 impl App {
     fn new(store: Store) -> App {
         let (events, _) = broadcast::channel(1024);
-        App { store: Mutex::new(store), events, screens: Mutex::default(), trials: Mutex::default(), probes: Mutex::default(), shares: Mutex::default(), sharing: Default::default(), open: Mutex::default(), feeds: Mutex::default(), update: Mutex::default(), verbs: Mutex::default(), copy_of: None }
+        App { store: Mutex::new(store), events, screens: Mutex::default(), trials: Mutex::default(), probes: Mutex::default(), shares: Mutex::default(), sharing: Default::default(), open: Mutex::default(), feeds: Mutex::default(), update: Mutex::default(), wraps: Mutex::default(), verbs: Mutex::default(), copy_of: None }
     }
 
     /// How many browser pages have this jelly in front of someone right now.
@@ -134,6 +142,14 @@ impl App {
     fn not_shared(&self, name: &str, what: &str) -> Result<(), ApiError> {
         match self.live(name) {
             Some(_) => Err(Error::Invalid(format!("{name} is shared, so it cannot {what}; `jelly unshare {name}` first")).into()),
+            None => Ok(()),
+        }
+    }
+
+    /// Refuses what needs a view of the jelly's own, which a running app is not.
+    fn not_wrapped(&self, name: &str, instead: &str) -> Result<(), ApiError> {
+        match &self.store.lock().expect("store lock").get(name)?.wrap {
+            Some(w) => Err(Error::Invalid(format!("{name} is the running app at {}; {instead}", w.url)).into()),
             None => Ok(()),
         }
     }
@@ -277,6 +293,8 @@ pub fn browser() -> Option<String> {
 
 pub async fn serve(store: Store, listener: tokio::net::TcpListener, note: Option<String>) -> std::io::Result<()> {
     let mut store = store;
+    let port = listener.local_addr()?.port();
+    let _ = PORT.set(port);
     if store.get(PAGE).is_err() {
         store
             .make(PAGE, PAGE_VIEW.into(), PAGE_VERBS.into(), json!({}), "jelly", false, "The jelly page", "")
@@ -293,6 +311,7 @@ pub async fn serve(store: Store, listener: tokio::net::TcpListener, note: Option
     feed::start(app.clone());
     wake::start(&app);
     update::start(&app);
+    wrap::start(&app).await;
 
     // Jellies nobody keeps or touched for a week are archived: hidden from the
     // jelly page, restorable, and back on their own as soon as anything changes them.
@@ -317,8 +336,6 @@ pub async fn serve(store: Store, listener: tokio::net::TcpListener, note: Option
         }
     });
 
-    let port = listener.local_addr()?.port();
-    let _ = PORT.set(port);
     let _ = writeln!(std::io::stderr().lock(), "jelly on http://127.0.0.1:{port}");
     if let Some(note) = note {
         let _ = writeln!(std::io::stderr().lock(), "{note}");
@@ -348,6 +365,8 @@ fn router(app: Shared) -> Router {
         .route("/api/jellies/{name}/shape", post(shape))
         .route("/api/jellies/{name}/set", post(set_state))
         .route("/api/jellies/{name}/undo", post(undo))
+        // Only here, never on a wrap's own port: an app must not choose what jelly serves.
+        .route("/api/jellies/{name}/wrap", post(wrap::wrap))
         .route("/api/jellies/{name}/keep", post(keep))
         .route("/api/jellies/{name}/move", post(move_jelly))
         .route("/api/jellies/{name}/restore", post(restore))
@@ -409,6 +428,8 @@ fn router(app: Shared) -> Router {
 /// write a file through a GET such as look (#148). The daemon's own pages are
 /// `same-origin`, an address opened from outside a browser is `none`, and the CLI
 /// sends no `Sec-Fetch-Site`. Pages may be framed only by the daemon's own pages.
+/// A request that a wrap passed on is refused, whatever it says of itself: the
+/// proxy names the app as its `Host` and `Origin`, and the app may not be a jelly.
 async fn local_only(State(home): State<std::path::PathBuf>, req: axum::extract::Request, next: axum::middleware::Next) -> Response {
     let allowed = {
         let text = |name| req.headers().get(name).and_then(|v: &axum::http::HeaderValue| v.to_str().ok());
@@ -417,6 +438,7 @@ async fn local_only(State(home): State<std::path::PathBuf>, req: axum::extract::
         // `jelly trust` takes effect at once and local requests never wait on it.
         let trusted = || crate::trust::read(&home).ok().flatten().is_some_and(|t| host.is_some_and(|h| crate::trust::allows(&t, h, origin)));
         (same_local_origin(host, origin) || trusted()) && !matches!(text(header::HeaderName::from_static("sec-fetch-site")), Some("cross-site" | "same-site"))
+            && !req.headers().contains_key(wrap::PASSED_ON)
     };
     if !allowed {
         return (StatusCode::FORBIDDEN, "jelly accepts requests from this machine only, or at the address `jelly trust` names").into_response();
@@ -502,6 +524,7 @@ async fn list(State(app): State<Shared>) -> Json<Value> {
             "working": j.working,
             // When it will be archived if nobody keeps or touches it; null when it will not.
             "archives_ms": j.archives_ms(ARCHIVE_AFTER_MS),
+            "wrap": j.wrap,
             "poster": store.assets(&j.name).into_iter().find(|f| f.starts_with("poster.")),
         }))
         .collect::<Vec<_>>()))
@@ -593,6 +616,7 @@ struct ShapeReq {
 }
 
 async fn shape(State(app): State<Shared>, Path(name): Path<String>, Json(r): Json<ShapeReq>) -> Result<Json<Event>, ApiError> {
+    if r.view.is_some() || r.verbs.is_some() { app.not_wrapped(&name, "change its source, and its own hot reload shows it")?; }
     apply(&app, &name, Change { by: by(r.by)?, op: Op::Shape { view: r.view, verbs: r.verbs, about: r.about } }).await
 }
 
@@ -737,15 +761,20 @@ async fn events(State(app): State<Shared>, Query(q): Query<ByQ>) -> Sse<impl Str
 /// the browser's six-connections-per-host limit and stall every request.
 async fn ws(State(app): State<Shared>, up: WebSocketUpgrade) -> Response {
     let rx = app.events.subscribe();
-    up.on_upgrade(move |socket| pump(app, socket, rx))
+    up.on_upgrade(move |socket| pump(app, socket, rx, None))
 }
 
-async fn pump(app: Shared, mut socket: WebSocket, mut rx: broadcast::Receiver<Event>) {
+/// `only` names the one jelly a wrap's page may hear of and speak for.
+async fn pump(app: Shared, mut socket: WebSocket, mut rx: broadcast::Receiver<Event>, mut only: Option<String>) {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     loop {
         tokio::select! {
             ev = rx.recv() => {
+                if let (Ok(ev), Some(name)) = (&ev, &mut only) {
+                    if ev.kind == EventKind::Move && ev.args.as_ref().is_some_and(|a| a["from"] == name.as_str()) { *name = ev.jelly.clone(); }
+                    if ev.jelly != *name { continue; }
+                }
                 let text = match ev {
                     Ok(ev) => serde_json::to_string(&ev).expect("an event serializes"),
                     // Missed events: tell the page to reload its state.
@@ -762,7 +791,9 @@ async fn pump(app: Shared, mut socket: WebSocket, mut rx: broadcast::Receiver<Ev
                     if let Ok(Value::Object(m)) = serde_json::from_str(&text) {
                         if let (Some(name), Some(visible)) = (m.get("open").and_then(Value::as_str), m.get("visible").and_then(Value::as_bool)) {
                             let notifies = m.get("notifies").and_then(Value::as_bool).unwrap_or(false);
-                            app.open.lock().expect("open lock").insert(id, Open { name: name.into(), visible, notifies });
+                            let place = only.is_some().then(|| wrap::place(&m)).flatten();
+                            let name = only.clone().unwrap_or_else(|| name.into());
+                            app.open.lock().expect("open lock").insert(id, Open { name, visible, notifies, place });
                         }
                     }
                 }
@@ -807,6 +838,13 @@ async fn view(State(app): State<Shared>, Path(name): Path<String>, Query(q): Que
             boot["version"] = json!(past.version);
             boot["past"] = json!(true);
         }
+    }
+    // Not the app itself: in a frame of this page it would not be logged in.
+    let door;
+    if let Some(w) = &j.wrap {
+        boot["app"] = json!(w.address());
+        door = wrap::door(&j.about, w);
+        view = &door;
     }
     // `</` cannot appear inside the script, or state text could close the tag.
     let boot = boot.to_string().replace("</", "<\\/");
@@ -935,6 +973,7 @@ async fn share_live(State(app): State<Shared>, Path(name): Path<String>, Json(r)
     if !(1..=365).contains(&r.days) {
         return Err(Error::Invalid("a link lasts 1 to 365 days".into()).into());
     }
+    app.not_wrapped(&name, wrap::NO_SHARE)?;
     Ok(Json(share::share(&app, &name, who, r.days).await?))
 }
 
@@ -976,6 +1015,7 @@ async fn pin_live(State(app): State<Shared>, Path(name): Path<String>, Json(r): 
     if !(1..=365).contains(&r.days) {
         return Err(Error::Invalid("a share lasts 1 to 365 days".into()).into());
     }
+    app.not_wrapped(&name, wrap::NO_SHARE)?;
     Ok(Json(share::pin(&app, &name, r.hours, r.days).await?))
 }
 
@@ -1294,7 +1334,7 @@ mod tests {
 
     async fn seen(app: &Shared) -> String {
         let response = look(State(app.clone()), Path("test:x".into()),
-            Query(LookQ { width: Some(1280), height: None, png: false, full: false, json: false, compare: None, save: None, at: None }), axum::http::HeaderMap::new()).await.unwrap();
+            Query(LookQ { width: Some(1280), height: None, png: false, full: false, json: false, compare: None, save: None, at: None, on: None }), axum::http::HeaderMap::new()).await.unwrap();
         String::from_utf8(axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap().to_vec()).unwrap()
     }
 
@@ -1342,7 +1382,7 @@ mod tests {
                 let (resume, resumed) = tokio::sync::oneshot::channel();
                 let mut rendezvous = Some((started, resumed));
                 let seeing = look_at_width(app.clone(), "test:x".into(),
-                    LookQ { width: Some(1280), height: None, png, full: false, json: false, compare: None, save: None, at: None },
+                    LookQ { width: Some(1280), height: None, png, full: false, json: false, compare: None, save: None, at: None, on: None },
                     move |_, _, path, dark| {
                         assert_eq!(path.is_some(), png);
                         let light = (!dark).then(|| rendezvous.take().expect("one light render"));
@@ -1389,7 +1429,7 @@ mod tests {
             std::fs::set_permissions(&browser, std::fs::Permissions::from_mode(0o755)).unwrap();
             let browser = browser.to_str().unwrap().to_string();
             let response = look_at_width(app.clone(), "test:x".into(),
-                LookQ { width: Some(1280), height: None, png: true, full: false, json: false, compare: None, save: None, at: None },
+                LookQ { width: Some(1280), height: None, png: true, full: false, json: false, compare: None, save: None, at: None, on: None },
                 move |width, height, path, dark| {
                     let browser = browser.clone();
                     async move {
@@ -1412,7 +1452,7 @@ mod tests {
         let current = owner(&app, "test:x").await;
         let posting = app.clone();
         let response = look_at_width(app.clone(), "test:x".into(),
-            LookQ { width: Some(1280), height: None, png: true, full: false, json: false, compare: None, save: None, at: None },
+            LookQ { width: Some(1280), height: None, png: true, full: false, json: false, compare: None, save: None, at: None, on: None },
             move |_, _, path, dark| {
                 let (app, owner) = (posting.clone(), current.clone());
                 async move {
@@ -1441,7 +1481,7 @@ mod tests {
             let posting_app = app.clone();
             let posting_owner = current.clone();
             let seeing = look_at_width(app.clone(), "test:x".into(),
-                LookQ { width: Some(1280), height: None, png: false, full: false, json: false, compare: None, save: None, at: None },
+                LookQ { width: Some(1280), height: None, png: false, full: false, json: false, compare: None, save: None, at: None, on: None },
                 move |_, _, path, dark| {
                     assert!(path.is_none() && !dark);
                     let app = posting_app.clone();
@@ -1673,7 +1713,7 @@ mod tests {
         let current = owner(&app, "test:x").await;
         post_both(&app, snapshot(&current, "PAGE", version)).await.unwrap();
         let look_x = || async {
-            let response = look_at_width(app.clone(), "test:x".into(), LookQ { width: Some(1280), height: None, png: false, full: false, json: false, compare: None, save: None, at: None },
+            let response = look_at_width(app.clone(), "test:x".into(), LookQ { width: Some(1280), height: None, png: false, full: false, json: false, compare: None, save: None, at: None, on: None },
                 |_, _, _, _| async { Err("no browser".to_string()) }).await.unwrap();
             String::from_utf8(axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap().to_vec()).unwrap()
         };

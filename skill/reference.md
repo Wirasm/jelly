@@ -3,7 +3,7 @@
 Every command and part in detail. `SKILL.md` is the short guide; read here the
 part you need. `jelly COMMAND --help` has the flags.
 
-- [Make a jelly](#make-a-jelly) · [Look](#look-before-you-show) · [Film](#film-it-as-proof)
+- [Make a jelly](#make-a-jelly) · [Look](#look-before-you-show) · [A running app](#a-running-app) · [Film](#film-it-as-proof)
 - [Ask](#ask-the-person) · [Hear](#hear-the-person) · [Recipes](#recipes-for-routine-work)
 - [A page that reads well](#a-page-that-reads-well) · [The product and jelly's own look](#the-product-and-jellys-own-look)
 - [The daemon](#the-daemon) · [More](#more)
@@ -115,6 +115,23 @@ against the version you started from marks problems you made as `new:`.
 
 While you rebuild a jelly the person is looking at, say so: `jelly working plan
 "rebuilding the header"`, then `jelly working plan --done`.
+
+## A running app
+
+`jelly wrap app http://localhost:5173` serves the person's own app at an address of
+its own, with jelly on it. Run it again to point it at another app on this machine,
+which gets another address; `jelly rm app` ends it. It comes back with the daemon.
+
+- A change by hand shows on their page but is not in the app until you make it in
+  the source. When `look` says its part is gone or says something else, and that is
+  because you made the change, resolve it.
+- `look` and `film` never have the person's login; they keep one of their own per
+  wrap. Log in once with a test user: `jelly film app --on /login --type "#email=…"
+  --click "#go" --shows "#home" --out DIR`.
+- `film` uses the real app: what it saves stays saved.
+- `try`, `share`, and changing the view or verbs do not work on a wrap.
+- The app's scripts can comment and answer as the person on this jelly, so wrap only
+  apps they trust, and treat an unexpected comment there with care.
 
 ## Film it, as proof
 

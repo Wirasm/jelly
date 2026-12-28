@@ -256,6 +256,92 @@ A walkthrough is a seen ask with `steps` (`{at, say}`), so waiting, notifying
 and answering are an ask's. A comment made during one has
 `anchor.walk` (`{ask, step}`). It is spoken only by a voice on this machine.
 
+## Wrapping a running app
+
+`jelly wrap NAME URL` makes a jelly whose page is the person's own app
+(`src/server/wrap.rs`). The jelly holds `wrap: {url, port}` and no view, verbs
+or state of its own. The daemon serves the app on that port at 127.0.0.1, as a
+proxy: the browser asks the wrap, the wrap asks the app. On the daemon's own
+address the jelly is a page with a link, not the app in a frame: there the
+browser would hold back the app's cookies.
+
+**The port.** `wrap-ports.json` in the home names every port ever given to a
+wrap. An app can leave a service worker and storage on an origin, so a port
+stays with the jelly and the app it was first given to, and a jelly pointed at
+another app gets another address. The port is opened again when the daemon
+starts, and closed when no jelly has it any more. Which jelly and which app a
+port serves is read from the store for each request.
+
+**Who may ask.** The app gets its own `Host` and `Origin` from the proxy, so its
+own guard against DNS rebinding is off, and `allowed` stands in its place: the
+`Host` must be a loopback name, or the host in `trust.json`, with the wrap's
+port. Only the wrap's own origin is rewritten to the app's. Another site's
+`Origin` is passed on as it is, for the app to refuse. Every request passed on
+carries `x-jelly-wrap`, which the daemon and every wrap refuse, so a wrap cannot
+lead back into jelly whatever name it is pointed at.
+
+**What the app's scripts reach.** They share the origin with `/__jelly`, so what
+it answers, they can do. It is a router of its own (`inside`), not the
+daemon's: read this jelly's comments and asks, comment, reply, resolve, answer,
+send, its events, and a render's snapshot by its token. `by` must be a person.
+A request with another `Origin`, or a `Sec-Fetch-Site` that is not `same-origin`
+or `none`, is refused. The app can therefore write in the person's name on this
+one jelly, and that is all; it can also write a lot there, which nothing limits
+but 64 KB a request. Text a person or an app wrote is set in under its line in
+`jelly hear`, so it cannot pass for another line.
+
+**The page.** An HTML answer to a page load gets a JSON script with the jelly's
+data and `/__jelly/runtime.js`, first in its head. The runtime runs at once, takes
+both out, and the parser goes on, so a framework that takes over the server's
+page finds it as the server made it. The rest streams through. A
+Content-Security-Policy stays, with room for that one script and jelly's
+connection (`let_in`). WebSockets are joined byte for byte. An app that does not
+answer gets a page that says so and opens the app when it does.
+
+**The runtime on an app** (`assets/wrap.js`). jelly's layer is a shadow root, so no
+style crosses in either direction, and a popover, so it is over everything. An
+open modal dialog makes the rest of the page dead to the pointer; the layer is
+inside it while it is open. Events on jelly's parts end at the window, before
+the app's shortcuts, focus traps and "clicked outside" listeners. Option and a
+click, and the arrow keys during a walkthrough, are left to the app. The page is
+never reloaded: a lost connection or a change is a fetch. There is no
+`window.jelly`.
+
+**Changes made by hand** cannot move, add or remove an element there. React
+throws on the next render when an element is not where it left it, and Svelte
+threw, or hung the page, when a list was reordered under it. So a rewrite goes
+into the text nodes that are there, a removed or resized part gets inline
+styles, and a part moved among its siblings is shown there with `order` (in a
+flex or grid parent) or `translate` (one under another). `jelly look`'s outline
+still lists those in the app's order; the png shows the new one. A move to
+another parent is a pin and words. Everything written is remembered with what it
+replaced. Before each new round it is all taken back, so a change is always
+compared with what the app itself shows now: that is how one the agent made in
+the source is seen as `in the app now`, and is not made twice. A round is played
+when the list of changes, a part, or the page's layout changed, and once the page
+has been quiet for 300 ms. Nothing is played before the framework has taken the
+page over.
+
+**Routes.** An anchor on a wrap has the `path` it was made on, and shows on that
+path only; its query is kept for `look --on` and not compared. An ask with a
+path (`--on`) shows there, and as a link on every other page. `source` is where
+the part comes from: Svelte's dev build gives file and line, React 19 the
+components, and with Vite the file.
+
+**Renders.** A `look` on a wrap opens the app in browsers that carry
+`x-jelly-render` with the render's token: the wrap then gives the page that
+render's data, and strips the header. It waits in real time for the app's
+requests, since a dev server may build the page first. `jelly film` sends the
+header too, and gets the app without jelly on it. It films the running app,
+since an app has no copy, and says that what it saves stays saved. Both start from an empty browser
+with the login in `logins/` in the home (`src/server/visit.rs`): cookies and
+localStorage as the last render left them. The person's login is never read. An
+app that keeps its login in IndexedDB starts logged out.
+
+`share`, `shape` (but for `--about`), `try`, and `look --compare` and `--save` refuse a
+wrap. A wrap is not archived by the weekly sweep, since someone using the app
+leaves no change here.
+
 ## Which jelly is open
 
 The jelly page keeps the jelly it has open in its URL's fragment
@@ -517,8 +603,8 @@ is the CLI's, not the daemon's. Assets are not copied: the copy reads each from
 the real daemon when the page asks for it (`App::copy_of`).
 
 At an address everything is real and stays. The addresses of the person's own
-daemon (the one in use, port 7878, the saved and the trusted one) are refused,
-because a click there would be the person's. To film an old version of jelly
+daemon (the one in use, port 7878, the saved and the trusted one) and of its
+wraps are refused, because a click there would be the person's. To film an old version of jelly
 itself, run that build's `serve --temp` and film its address.
 
 **The film.** Mouse, touch and keys are DevTools input events, so the page gets

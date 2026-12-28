@@ -129,8 +129,10 @@ pub(crate) struct Outcome {
 
 /// Films `url` in a window this wide and writes the video to `out`. It is an
 /// error only when there is no film: a step that cannot be done and a check that
-/// does not hold are outcomes, and the film shows them.
-pub(crate) async fn film(url: &str, width: u32, steps: &[Step], checks: &[Check], out: &FilePath) -> Result<Outcome, String> {
+/// does not hold are outcomes, and the film shows them. With `visit`, `url` is in
+/// a wrapped app: it is filmed as it is, without jelly on it, and what the steps
+/// do there is real.
+pub(crate) async fn film(url: &str, visit: Option<&Visit>, width: u32, steps: &[Step], checks: &[Check], out: &FilePath) -> Result<Outcome, String> {
     let bin = chrome().ok_or("no Chrome, Chromium, Edge or Brave found; set JELLY_CHROME to a browser binary")?;
     // The same phone as `jelly try` has, with a finger.
     let touch = width <= 500;
@@ -146,6 +148,7 @@ pub(crate) async fn film(url: &str, width: u32, steps: &[Step], checks: &[Check]
         cdp.call("Emulation.setFocusEmulationEnabled", json!({ "enabled": true })).await?;
         if touch { cdp.call("Emulation.setTouchEmulationEnabled", json!({ "enabled": true, "maxTouchPoints": 1 })).await?; }
         cdp.patience = Some(Instant::now() + ANSWER_LIMIT * 2);
+        if let Some(visit) = visit { visit.enter(cdp).await?; }
         let nav = cdp.call("Page.navigate", json!({ "url": url })).await?;
         if let Some(e) = nav["errorText"].as_str().filter(|e| !e.is_empty()) {
             return Err(format!("the browser could not load {url}: {e}"));
@@ -171,6 +174,7 @@ pub(crate) async fn film(url: &str, width: u32, steps: &[Step], checks: &[Check]
         cdp.patience = Some(Instant::now() + Duration::from_secs(2));
         // A page that no longer answers cannot stop its own film; the pictures are here.
         let _ = cdp.call("Page.stopScreencast", json!({})).await;
+        if let Some(visit) = visit { visit.leave(cdp).await?; }
         let mut frames = cdp.reel.take().expect("a film has a reel").frames;
         frames.sort_by(|a, b| a.0.total_cmp(&b.0));
         let (dialogs, errors) = (std::mem::take(&mut cdp.dialogs), std::mem::take(&mut cdp.errors));

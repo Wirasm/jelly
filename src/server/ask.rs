@@ -40,7 +40,12 @@ pub(super) async fn ask(State(app): State<Shared>, Path(name): Path<String>, hea
     let by = self::by(r.spec["by"].as_str().map(String::from))?;
     let asked = now_ms();
     // A missing jelly answers 404 before a bad spec answers 400.
-    app.store.lock().expect("store lock").get(&name)?;
+    let wrapped = app.store.lock().expect("store lock").get(&name)?.wrap.is_some();
+    match r.spec["anchor"].get("path") {
+        Some(_) if !wrapped => return Err(Error::Invalid(format!("{name} is one page and has no routes; --on is for a wrapped app")).into()),
+        Some(path) => crate::store::valid_path(path.as_str().unwrap_or(""))?,
+        None => {}
+    }
     let item = crate::store::ask_item(&r.spec, &by)?;
     let Json(ev) = apply(&app, &name, Change { by, op: Op::Ask { item: Box::new(item) } }).await?;
     let mut out = json!(ev);
@@ -50,7 +55,13 @@ pub(super) async fn ask(State(app): State<Shared>, Path(name): Path<String>, hea
     // event that listeners and the log get is unchanged.
     let args = ev.args.unwrap_or_default();
     if args["anchor"]["selector"].is_string() {
-        match ask_shown(&app, port_of(&headers), &name, args["id"].as_str().unwrap_or(""), ev.version, asked).await {
+        let id = args["id"].as_str().unwrap_or("");
+        let shown = match (wrapped, args["anchor"]["path"].as_str()) {
+            (true, Some(on)) => shown_on(&app, &name, id, on).await,
+            (true, None) => Err("without --on it is about every page of the app".into()),
+            (false, _) => ask_shown(&app, port_of(&headers), &name, id, ev.version, asked).await,
+        };
+        match shown {
             Ok(shown) => {
                 out["anchor"] = json!(shown.anchor);
                 out["drawn"] = json!(shown.drawn);
@@ -63,6 +74,16 @@ pub(super) async fn ask(State(app): State<Shared>, Path(name): Path<String>, hea
 
 /// How long an ask waits for a browser before it answers "not checked".
 pub(super) const ANCHOR_CHECK: std::time::Duration = std::time::Duration::from_secs(8);
+
+/// How the page at `on` of a wrapped app shows an ask.
+async fn shown_on(app: &App, name: &str, item: &str, on: &str) -> Result<AskShown, String> {
+    let probe = app.start_probe(name, DESKTOP, "", false, None).map_err(|_| "could not start a render".to_string())?;
+    if let Some(p) = app.probes.lock().expect("probes lock").get_mut(&probe) { p.path = Some(on.into()); }
+    let probes = Probes(app, vec![probe]);
+    let screen = render_app(app, &probes.1, None).await?.pop().flatten().ok_or("the page sent no snapshot")?;
+    screen.asks.into_iter().find(|a| a.id == item)
+        .ok_or_else(|| format!("asked for {on}, the app went to {}", screen.path.unwrap_or_default()))
+}
 
 /// How the page shows an ask, from a fresh browser snapshot; failure to render does not undo the ask.
 pub(super) async fn ask_shown(app: &App, port: u16, name: &str, item: &str, version: u64, asked: u64) -> Result<AskShown, String> {

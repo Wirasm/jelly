@@ -51,8 +51,22 @@
 // the daemon, so nothing is lost; scroll and the focused field (by id) carry
 // over. On the jelly page the new version loads unseen and replaces the old
 // one once it has drawn.
+//
+// On a wrapped app (`jelly wrap`) the same runtime runs over the app's own
+// pages, with what differs in assets/wrap.js. There is no `window.jelly` there.
 (() => {
-  const boot = window.__JELLY__;
+  // In a wrapped app's page the boot data is a script of its own before this
+  // one. Both leave the page at once, before the app's framework looks at it.
+  const script = document.currentScript, data = script?.previousElementSibling?.type === "application/json" ? script.previousElementSibling : null;
+  const boot = data ? JSON.parse(data.textContent) : window.__JELLY__;
+  data?.remove();
+  if (data) script.remove();
+  /** The page is a wrapped app, and not a view. */
+  const onApp = !!boot.wrap;
+  // A frame in the app is a part of the page like any other.
+  if (onApp && window !== top) return;
+  // As the browser made them: an app may put its own in their place.
+  const fetch = window.fetch.bind(window);
   // On a share link the view runs in a sandboxed frame with no origin of its
   // own. The relay's page around it holds the link's connection; requests and
   // events pass through that page by postMessage.
@@ -70,10 +84,10 @@
   // jelly page's tiles) are agent renders too.
   const rendered = (key) => new URLSearchParams(location.search).has(key) ||
     (() => { try { return parent !== window && new URLSearchParams(parent.location.search).has(key); } catch { return false; } })();
-  const agentMode = rendered("agent");
+  const agentMode = !!boot.render || rendered("agent");
   // `jelly look` also renders with the dark color scheme (and `&dark`) to check
   // contrast there; that render's snapshot is kept apart from the light one.
-  const darkRender = agentMode && rendered("dark");
+  const darkRender = agentMode && (boot.render ? boot.render.dark : rendered("dark"));
   // `jelly try` renders carry steps to do as a person would. Their verb calls run
   // against a throwaway copy of the state in the daemon, so nothing is saved.
   const trial = agentMode ? boot.try : undefined;
@@ -106,12 +120,17 @@
   // Chrome reports a ResizeObserver that changed the layout it watches as an
   // error with no Error behind it. Nothing failed, so it is neither shown nor noted.
   const harmless = (e) => !e.error && /^ResizeObserver loop/.test(e.message || "");
-  addEventListener("error", (e) => { if ((e.error || e.message) && !harmless(e)) showFailure(e.error?.message || e.message); });
-  addEventListener("unhandledrejection", (e) => showFailure(e.reason?.message || e.reason));
+  // An app says itself what failed in it, and is not slowed or changed to hear it: only a render listens there.
+  if (!onApp) {
+    addEventListener("error", (e) => { if ((e.error || e.message) && !harmless(e)) showFailure(e.error?.message || e.message); });
+    addEventListener("unhandledrejection", (e) => showFailure(e.reason?.message || e.reason));
+  }
+  if (!onApp || agentMode) {
   addEventListener("error", (e) => harmless(e) || noteError(e.error?.stack?.split("\n").slice(0, 2).join(" ") || e.message || (e.target?.src || e.target?.href ? `could not load ${e.target.src || e.target.href}` : "")), true);
   addEventListener("unhandledrejection", (e) => noteError(`unhandled rejection: ${e.reason?.message || e.reason}`));
   const consoleError = console.error.bind(console);
   console.error = (...a) => { noteError(a.map((x) => x?.stack || x?.message || String(x)).join(" ")); consoleError(...a); };
+  }
   let state = boot.state;
   let version = boot.version;
   let comments = boot.comments || [];
@@ -139,7 +158,7 @@
     const at = counted;
     recounting = (async () => {
       try {
-        const j = share ? await viaShare("show") : await (await fetch(api)).json();
+        const j = share ? await viaShare("show") : await (await fetch(readUrl)).json();
         if (counted === at) setUnsent(j.unsent || 0);
       } catch (e) { console.error(e); }
       recounting = null;
@@ -148,9 +167,10 @@
   }
   const subs = [];
   const enc = encodeURIComponent;
-  const api = `/api/jellies/${enc(boot.name)}`;
+  // On a wrap, all there is of jelly on the app's origin (server/wrap.rs).
+  const api = onApp ? "/__jelly" : `/api/jellies/${enc(boot.name)}`, readUrl = onApp ? `${api}/jelly` : api;
   // `jelly look` renders post their snapshot to their own slot instead.
-  const screenUrl = boot.screenUrl || `${api}/screen`;
+  const screenUrl = boot.render?.screenUrl || boot.screenUrl || `${api}/screen`;
   // Names are unique per project: a short name means a jelly in this one.
   const project = boot.name.includes(":") ? boot.name.split(":")[0] : "";
   const full = (name) => (name.includes(":") || name === "page" || !project ? name : `${project}:${name}`);
@@ -185,7 +205,7 @@
   // what. The name is per browser (every jelly shares this origin) and read on
   // each write, so renaming on the jelly page applies to open jellies at once.
   const viewer = () => { if (share) return share.who; try { return localStorage.getItem("jelly.viewer") || ""; } catch { return ""; } };
-  const me = () => (share ? share.by : viewer() ? `person:${viewer()}` : "person");
+  const me = () => (share ? share.by : viewer() && !boot.wrap ? `person:${viewer()}` : "person");
   const isPerson = (by) => by === "person" || String(by).startsWith("person:");
   const who = (by) => (by === me() ? "you" : isPerson(by) ? by.slice(7) || "someone" : by);
 
@@ -235,6 +255,8 @@
   const carryKey = `jelly:carry:${boot.name}`;
   let swapAsked = false;
   function reload() {
+    // An app's page may hold work that is not saved: it is never reloaded for jelly's sake.
+    if (onApp) return void refreshThreads().catch(console.error);
     if (share) return parent.postMessage({ jelly: "rpc", op: "reload" }, "*");
     try {
       // The jelly page swaps in a fresh copy of this frame once that has drawn.
@@ -271,13 +293,16 @@
       try { fn(m.ev); } catch (err) { console.error(err); }
     }
   });
-  else (function connect() {
-    const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/ws`);
+  let tellPlace = () => {};
+  if (!share) (function connect() {
+    const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${onApp ? api : "/api"}/ws`);
     // The daemon tells an agent whether anyone has this jelly on screen, and
     // whether this browser may show a notification when nobody does.
-    const tell = () => { if (ws.readyState === 1 && !agentMode && !trial && !boot.past) ws.send(JSON.stringify({ open: boot.name, visible: document.visibilityState === "visible", notifies: typeof Notification !== "undefined" && Notification.permission === "granted" })); };
+    const tell = () => { if (ws.readyState === 1 && !agentMode && !trial && !boot.past) ws.send(JSON.stringify({ open: boot.name, visible: document.visibilityState === "visible", notifies: typeof Notification !== "undefined" && Notification.permission === "granted", ...(onApp && { path: app.here(), width: innerWidth }) })); };
     addEventListener("visibilitychange", tell);
-    ws.onopen = () => { if (dropped) reload(); tell(); };
+    tellPlace = tell;
+    // The page an app's service worker gives may be an old one, with old comments in it.
+    ws.onopen = () => { if (dropped || onApp) reload(); tell(); };
     ws.onmessage = (m) => {
       const ev = JSON.parse(m.data);
       if (ev.kind === "resync") return reload();
@@ -291,12 +316,15 @@
   listeners.add((ev) => {
     // A trial shows its own copy of the state, and `look --compare` an earlier
     // version; real changes meanwhile do not reach either.
-    if (ev.jelly !== boot.name || trial || boot.past) return;
+    if (trial || boot.past) return;
+    if (onApp) {
+      if (ev.kind === "remove") return leave();
+    } else if (ev.jelly !== boot.name) return;
     if (ev.kind === "remove") {
       document.body.innerHTML = '<p style="font:14px system-ui;padding:16px;opacity:.7">This jelly was removed.</p>';
       return;
     }
-    if (ev.kind === "make" || ev.view_rev !== boot.viewRev) { reload(); return; }
+    if (!onApp && (ev.kind === "make" || ev.view_rev !== boot.viewRev)) { reload(); return; }
     if (typeof ev.unsent === "number") { counted++; setUnsent(ev.unsent); }
     else recount();
     if (ev.kind === "comment" || ev.kind === "resolve" || ev.kind === "reply" || ev.kind === "unreply") refreshThreads().catch(console.error);
@@ -314,7 +342,7 @@
     return r.json();
   };
 
-  window.jelly = {
+  const jelly = {
     name: boot.name,
     about: boot.about,
     /** jelly's own stylesheet, for a view's shadow roots: `<style>${jelly.css}</style>`. */
@@ -373,6 +401,7 @@
     who,
     isPerson,
   };
+  if (!onApp) window.jelly = jelly;
 
   // ---- comments: markers on the elements they are about ------------------------
 
@@ -436,24 +465,33 @@
     .jf-walk button:disabled { opacity: .4; cursor: default; } .jf-walk button.jf-send { background: var(--jy-action); color: var(--jy-action-ink); border-color: var(--jy-action); font-weight: 600; }
     .jf-walk button:focus-visible { outline: 2px solid var(--jy-brand); outline-offset: 2px; }
     @media (prefers-reduced-motion: reduce) { .jf-light { transition: none; } }
+    .jf-app { font: 12px var(--jy-font); color: var(--jy-ink); } .jf-app .jf-send.jf-btn { inset: var(--jelly-send-inset, auto 10px 46px auto); }
+    .jf-app .jf-btn::before { background: radial-gradient(circle at 35% 30%, var(--jy-brand-soft), var(--jy-brand) 65%); border-radius: 50%; } /* an app may allow no picture of jelly's */
+    .jf-outline { position: fixed; z-index: 2147482998; box-sizing: border-box; border: 2px dashed #e8336f; border-radius: 3px; pointer-events: none; }
     .jf-work i { width: 8px; height: 8px; border-radius: 50%; background: var(--jy-brand); animation: jf-blink 1s infinite; } @keyframes jf-blink { 50% { opacity: .3; } }
     `;
   // In the page before it first paints, so a view that takes jelly's look
   // (<html class="jy">) never shows without it.
-  const style = document.createElement("style");
-  style.textContent = JELLY_CSS + css;
-  document.head?.appendChild(style);
+  const style = onApp ? null : document.createElement("style");
+  if (style) { style.textContent = JELLY_CSS + css; document.head?.appendChild(style); }
   let commenting = false, hovered = null, pop = null;
   const btn = document.createElement("button");
   btn.className = "jf-btn";
   btn.textContent = "Comment";
-  btn.title = "Pin a comment to any part of this jelly (or hold Option and click)";
+  btn.title = `Pin a comment to any part of this ${onApp ? "page" : "jelly (or hold Option and click)"}`;
 
   // Everything the runtime adds to a view. Selectors name view elements only.
   // Everything jelly adds to a page lives in one element beside <body>, never
   // among the view's own elements: the view's selectors and layout see only the view.
   let layer = null;
+  const app = onApp ? "__WRAP__"({ css: JELLY_CSS + css, redraw: () => queueDraw(), print: (el) => hands.print(el), busy: () => hands.busy() }) : null;
   function ui() {
+    if (app) {
+      const fresh = !layer;
+      layer = app.ui();
+      if (fresh) scheme(layer);
+      return layer;
+    }
     if (!layer?.isConnected) {
       layer = document.createElement("jelly-ui");
       layer.className = "jy";
@@ -464,10 +502,12 @@
     return layer;
   }
   const isOurs = (el) => el.closest?.("jelly-ui");
+  // Ids a framework counts up for itself, which are others after the next reload.
+  const madeUp = (id) => onApp && /:r\w*:|«\w+»|_r_\w+_|^(radix|headlessui|bits|melt|react-aria)-/.test(id);
   function selectorFor(el) {
     const parts = [];
     for (let n = el; n && n.nodeType === 1 && n !== document.body; n = n.parentElement) {
-      if (n.id) { parts.unshift("#" + CSS.escape(n.id)); break; }
+      if (n.id && !madeUp(n.id)) { parts.unshift("#" + CSS.escape(n.id)); break; }
       let i = 1;
       for (let s = n.previousElementSibling; s; s = s.previousElementSibling) if (s.tagName === n.tagName) i++;
       parts.unshift(`${n.tagName.toLowerCase()}:nth-of-type(${i})`);
@@ -475,13 +515,30 @@
     return parts.join(" > ") || "body";
   }
 
+  /** Outlines the part under the pointer. */
+  function hover(el) {
+    if (app) return app.outline(el);
+    hovered?.classList.remove("jf-hover");
+    hovered = el;
+    hovered?.classList.add("jf-hover");
+  }
+
+  // ---- which page of the app ------------------------------------------------------
+  // On a wrap, what is about a part carries the page it was on, and shows there
+  // only. `boot.app` is on the daemon's own page of a wrap, which is no page of
+  // the app: from there, and from other pages, an ask is a link to its page.
+  const route = (path) => { const [, at, hash] = /^([^?#]*)[^#]*(#.*)?$/.exec(path) || []; return (at || "").replace(/\/+$/, "") + (hash || "").split("?")[0]; };
+  const onRoute = (item) => typeof item.anchor?.path !== "string" || (app ? route(item.anchor.path) === route(app.here()) : !boot.app);
+  const elsewhere = () => asks.filter((a) => isOpen(a) && !onRoute(a));
+
   // On the jelly page, the page's header owns the Comment button.
   const embedded = !share && window.parent !== window;
   function setMode(on) {
     commenting = on;
     btn.classList.toggle("on", on);
     btn.textContent = on ? (matchMedia("(pointer: coarse)").matches ? "Tap a part, or here to stop" : "Click or drag a part · Esc") : "Comment";
-    if (!on && hovered) { hovered.classList.remove("jf-hover"); hovered = null; }
+    if (!on) hover(null);
+    app?.aim(on);
     if (embedded) parent.postMessage({ type: "jelly:commenting", name: boot.name, on }, location.origin);
   }
   addEventListener("message", (e) => {
@@ -520,20 +577,20 @@
   }
 
   const hands = "__HANDS__"({
-    ui, isOurs, selectorFor, openPop, closePop, popped: () => !!pop, setMode, reload, redraw: () => queueDraw(), fail: showFailure,
-    comments: () => comments,
+    app, ui, isOurs, selectorFor, openPop, closePop, popped: () => !!pop, setMode, reload, redraw: () => queueDraw(), fail: showFailure,
+    comments: () => comments.filter(onRoute),
     // An earlier version shows as it was.
     touches: !boot.past,
     may: { act: !agentMode && share?.can_act !== false, talk: !share && !agentMode, commenting: () => commenting },
   });
-  const walk = "__WALK__"({ ui, isOurs, closePop, redraw: () => queueDraw(), popped: () => !!pop, compose: hands.compose, may: { act: !agentMode && share?.can_act !== false } });
+  const walk = "__WALK__"({ app, onRoute, ui, isOurs, closePop, redraw: () => queueDraw(), popped: () => !!pop, compose: hands.compose, may: { act: !agentMode && share?.can_act !== false } });
 
   const DAY = 86400000;
   const lastAt = (f) => Math.max(f.at_ms, ...(f.replies || []).map((r) => r.at_ms));
   // Open threads, plus resolved ones from the last day so the person sees the answer.
   // A comment without a selector is about the whole jelly: it has no element to
   // pin to, and the jelly page shows it in the jelly's header instead.
-  const visible = () => comments.filter((f) => f.anchor?.selector && (!f.resolved
+  const visible = () => comments.filter((f) => f.anchor?.selector && onRoute(f) && (!f.resolved
     // A change by hand that the person took back or replaced has nothing to read.
     || Date.now() - lastAt(f) < DAY && !(f.anchor.hand && !f.replies?.length)));
   function thread(f, x, y) {
@@ -581,21 +638,37 @@
   }
   const commentPins = pinSet(), askPins = pinSet();
   function drawMarkers() {
+    if (!document.body) return; // still arriving; all is drawn once it is here
     if (layer) scheme(layer);
+    if (app) { app.raise(); app.outline(app.outlined()); }
     hands.play();
+    // What jelly wrote on the app's page just now is no change of the app's.
+    if (app) seen.takeRecords();
     walk.place();
     drawAsks();
     let lost = 0;
     commentPins((pinFor) => visible().forEach((f, i) => {
-      const byHand = f.anchor.hand && !f.resolved, el = byHand ? hands.placeOf(f) : anchorOf(f).element;
+      const byHand = f.anchor.hand && !f.resolved, el = byHand ? hands.placeOf(f) : app ? hands.partOf(f) : anchorOf(f).element;
       // A change that fits nothing on the page now still has a pin, at the top, to read or take back.
+      // An app's part may still be on its way from its server.
+      if (byHand && el === undefined && app && !app.settled()) return;
       if (byHand && el === undefined) return pinAt(pinFor(f.id), f, i, 4 + 24 * lost++, 4, "This change no longer fits the page. ");
       // A part that is not on screen now (another tab, a closed section) shows no pin.
-      if (!el || !el.getClientRects().length) return;
+      if (!el || !el.getClientRects().length || app && scrolledAway(el)) return;
       const r = el.getBoundingClientRect();
       // In the margin left of the element, pointing at it.
       pinAt(pinFor(f.id), f, i, Math.max(2, r.left - 24) + scrollX, r.top + Math.min(r.height, 40) / 2 - 10 + scrollY);
     }));
+  }
+  /** Out of sight in a part of the app that scrolls by itself. */
+  function scrolledAway(el) {
+    const r = el.getBoundingClientRect();
+    for (let n = el.parentElement; n && n !== document.body; n = n.parentElement) {
+      if (getComputedStyle(n).overflowY === "visible") continue;
+      const b = n.getBoundingClientRect();
+      if (r.bottom <= b.top || r.top >= b.bottom || r.right <= b.left || r.left >= b.right) return true;
+    }
+    return false;
   }
   function pinAt(pin, f, i, left, top, note = "") {
     const last = f.replies?.at(-1);
@@ -616,7 +689,7 @@
   const DAY_MS = 86400000;
   const cards = new Map(); // ask id -> its card in the stack, reused so drafts survive redraws
   const isOpen = (a) => !a.answer && !a.unasked;
-  const shownItems = () => asks.filter((a) => !a.unasked && (!a.answer || Date.now() - a.answer.at_ms < DAY_MS));
+  const shownItems = () => asks.filter((a) => !a.unasked && onRoute(a) && (!a.answer || Date.now() - a.answer.at_ms < DAY_MS));
   const editing = new Set(); // answered asks the person reopened with Change
   const drawnByView = (id) => document.querySelector(`[data-ask="${CSS.escape(id)}"]`);
   // The element an ask or a comment is about: `element` is null when the
@@ -629,8 +702,8 @@
   // Brings an element into view and outlines it for a moment.
   function point(el) {
     el.scrollIntoView({ block: "center" });
-    el.classList.add("jf-hover");
-    setTimeout(() => el.classList.remove("jf-hover"), 1600);
+    hover(el);
+    setTimeout(() => hover(null), 1600);
   }
   const CARD_CSS = `
     :host { all: initial; position: fixed; left: 0; right: 0; bottom: 0; z-index: 2147482998; display: flex; justify-content: center; pointer-events: none; }
@@ -640,8 +713,9 @@
     /* Clear of the Comment button, which is over the bottom right corner. */
     @media (max-width: 860px) { .sheet { margin-bottom: 46px; } }
     .tab { all: unset; cursor: pointer; font-size: 13px; font-weight: 600; padding: 6px 14px; border-radius: 999px; background: var(--ink); color: var(--bg); box-shadow: 0 6px 18px -6px rgba(0,0,0,.5); }
+    a.tab { background: var(--bg); color: var(--ink); border: 1px solid var(--line); }
     .list { width: 100%; max-height: min(70vh, 560px); overflow-y: auto; display: grid; gap: 8px; padding: 2px; }
-    .shut .list { display: none; }
+    .shut .list, .tab[hidden] { display: none; } .links { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; } .links:empty { display: none; }
     .c { background: var(--bg); color: var(--ink); border: 1.5px solid var(--line); border-left: 4px solid var(--accent); border-radius: 14px; padding: 16px 18px; font-size: 14px; line-height: 1.5; text-align: left; box-shadow: 0 14px 34px -14px rgba(0,0,0,.5); }
     .c.flash { animation: flash 1.2s ease-out; } @keyframes flash { 0% { box-shadow: 0 0 0 0 var(--accent); } 40% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 25%, transparent); } }
     .about { all: unset; cursor: pointer; display: block; color: var(--soft); font-size: 12px; margin-bottom: 6px; text-decoration: underline; }
@@ -768,12 +842,16 @@
       pin.style.top = r.top - 10 + scrollY + "px";
       pin.onclick = (e) => { e.stopPropagation(); openAsk(a.id).catch(console.error); };
     }));
-    if (!items.length) { stack?.remove(); stack = null; return postSnapshot(); }
+    const others = elsewhere();
+    if (!items.length && !others.length) { stack?.remove(); stack = null; return postSnapshot(); }
     if (!stack?.isConnected) {
       stack = document.createElement("jelly-asks");
       stack.className = "jf-ask";
-      (stack.shadowRoot || stack.attachShadow({ mode: "open" })).innerHTML = `<style>${CARD_CSS}${JELLY_CSS}</style><div class="sheet"><button class="tab"></button><div class="list"></div></div>`;
-      stack.shadowRoot.querySelector(".tab").onclick = () => { stackOpen = !stackOpen; drawAsks(); };
+      const inside = stack.shadowRoot || stack.attachShadow({ mode: "open" });
+      inside.innerHTML = `${app ? "" : `<style>${CARD_CSS}${JELLY_CSS}</style>`}<div class="sheet"><div class="links"></div><button class="tab"></button><div class="list"></div></div>`;
+      // A style element would be the app's Content-Security-Policy's to stop.
+      if (app) inside.adoptedStyleSheets = [app.sheet(CARD_CSS + JELLY_CSS)];
+      stack.shadowRoot.querySelector("button.tab").onclick = () => { stackOpen = !stackOpen; drawAsks(); };
       cards.clear();
       ui().appendChild(stack);
     }
@@ -791,18 +869,44 @@
       if (card.dataset.sig !== sig) { card.dataset.sig = sig; renderCard(card, a); }
       if (list.children[i] !== card) list.insertBefore(card, list.children[i] || null);
     });
+    const links = sheet.querySelector(".links"), pages = [...new Set(others.map((a) => a.anchor.path))];
+    if (links.dataset.sig !== JSON.stringify(others.map((a) => [a.id, a.anchor.path]))) {
+      links.dataset.sig = JSON.stringify(others.map((a) => [a.id, a.anchor.path]));
+      links.replaceChildren(...pages.map((path) => {
+        const n = others.filter((a) => a.anchor.path === path).length;
+        return Object.assign(document.createElement("a"), { className: "tab", href: (boot.app || "") + path, textContent: `${n} question${n > 1 ? "s" : ""} on ${path}`, ...(boot.app && { target: "_blank", rel: "noopener" }) });
+      }));
+    }
     const open = items.filter(isOpen).length;
+    sheet.querySelector("button.tab").hidden = !items.length;
     scheme(stack);
     sheet.classList.toggle("shut", !stackOpen);
-    sheet.querySelector(".tab").textContent = (open ? `${open} question${open > 1 ? "s" : ""}` : "Answered") + (stackOpen ? " · hide" : " · show");
+    sheet.querySelector("button.tab").textContent = (open ? `${open} question${open > 1 ? "s" : ""}` : "Answered") + (stackOpen ? " · hide" : " · show");
     postSnapshot();
   }
   let drawQueued = false;
-  const queueDraw = () => { if (!drawQueued) { drawQueued = true; requestAnimationFrame(() => { drawQueued = false; drawMarkers(); placeSend(); }); } };
-  new MutationObserver((ms) => {
-    if (ms.some((m) => !isOurs(m.target.nodeType === 1 ? m.target : m.target.parentElement) && (m.type !== "childList" || ![...m.addedNodes, ...m.removedNodes].every((n) => n.nodeType === 1 && isOurs(n))))) queueDraw();
-  }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, characterData: true });
-  for (const type of ["resize", "transitionend", "animationend"]) addEventListener(type, queueDraw);
+  const queueDraw = () => { if (!drawQueued) { drawQueued = true; requestAnimationFrame(() => { drawQueued = false; if (left) return; drawMarkers(); placeSend(); }); } };
+  // An app's page is looked at again once it has settled: a change of its own
+  // may be the one a person made by hand, or have brought the part back.
+  let settle = null;
+  function pageChanged() {
+    queueDraw();
+    if (!app) return;
+    clearTimeout(settle);
+    settle = setTimeout(() => { app.changed(); queueDraw(); }, 300);
+  }
+  const seen = new MutationObserver((ms) => {
+    if (ms.some((m) => !isOurs(m.target.nodeType === 1 ? m.target : m.target.parentElement) && (m.type !== "childList" || ![...m.addedNodes, ...m.removedNodes].every((n) => n.nodeType === 1 && isOurs(n))))) pageChanged();
+  });
+  seen.observe(document.documentElement, { childList: true, subtree: true, attributes: true, characterData: true });
+  for (const type of ["resize", "transitionend", "animationend"]) addEventListener(type, pageChanged);
+  if (app) {
+    addEventListener("scroll", queueDraw, { capture: true, passive: true });
+    // A page the app goes to by itself changes the address without a load.
+    let at = app.here();
+    const moved = () => { if (at === app.here()) return; at = app.here(); setMode(false); tellPlace(); pageChanged(); };
+    if (window.navigation) navigation.addEventListener("currententrychange", moved); else setInterval(moved, 300);
+  }
 
   let opening = 0, openingMessage = null;
   function showOpeningMessage(text) {
@@ -871,7 +975,7 @@
   function drawSend() {
     if (unsent === 0) clearSendFailure();
     // The jelly page is not a jelly an agent waits on: it shows no Send.
-    const show = unsent > 0 && boot.name !== "page" && document.body && !agentMode && share?.can_act !== false && !document.querySelector("[data-send]");
+    const show = unsent > 0 && boot.name !== "page" && document.body && !agentMode && !boot.app && share?.can_act !== false && (app || !document.querySelector("[data-send]"));
     if (!show) { sendEl?.remove(); sendEl = null; return; }
     if (!sendEl) {
       sendEl = document.createElement("button");
@@ -1135,7 +1239,7 @@
       if (c.matches("input:not([type=submit]):not([type=button]):not([type=reset]):not([type=image]), select, textarea")
         && !c.labels?.length && !c.getAttribute("aria-label") && !c.getAttribute("aria-labelledby") && !c.title && !c.placeholder) unlabeled.push(name);
     }
-    add("the view uses a part of jelly that does not exist, so it fails on a click", unknownJelly());
+    if (!app) add("the view uses a part of jelly that does not exist, so it fails on a click", unknownJelly());
     add("off the screen", off);
     add("covered by another element", covered);
     add("too small to tap (under 24px)", small);
@@ -1176,14 +1280,14 @@
   // At most one post per interval, so a page that changes all the time still reports.
   function postSnapshot() {
     // A trial's page is not what `jelly look` should show; it reports in `runTrial`.
-    if (snapT || trial || share) return;
+    if (snapT || trial || share || boot.app || app && !(agentMode && app.shown())) return;
     snapT = setTimeout(() => {
       snapT = null;
       fetch(screenUrl, { method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ owner: boot.snapshotOwner, text: agentSnapshot(), width: innerWidth, height: innerHeight, version, errors, dialogs,
+        body: JSON.stringify({ owner: boot.snapshotOwner || "", text: agentSnapshot(), width: innerWidth, height: innerHeight, version, errors, dialogs,
           // Only `jelly look`'s own renders measure problems; a person's browser does not pay for them.
           ...(agentMode && { dark: darkRender, contrast: contrast(), problems: darkRender ? [] : problems(), ...(!darkRender && { reads: reads() }) }),
-          page_height: document.documentElement.scrollHeight, asks: askReport(), hands: hands.report() }) }).then((r) => { if (r.status === 409) reload(); }).catch(() => {});
+          page_height: document.documentElement.scrollHeight, asks: askReport(), hands: hands.report(), ...(app && { path: app.here() }) }) }).then((r) => { if (r.status === 409) reload(); }).catch(() => {});
     }, agentMode ? 400 : 1200);
   }
   // How each open ask shows: drawn by the view or in jelly's stack, and whether
@@ -1281,7 +1385,7 @@
       try {
         if (share) j = await viaShare("show");
         else {
-          const r = await fetch(api);
+          const r = await fetch(readUrl);
           if (!r.ok) throw new Error(`Could not refresh questions (${r.status})`);
           j = await r.json();
         }
@@ -1300,16 +1404,25 @@
     return refresh;
   }
 
+  /** The wrap was removed: the app goes on as if jelly had never been there. */
+  let left = false;
+  function leave() {
+    left = true;
+    comments = []; asks = []; working = null;
+    setMode(false); closePop();
+    app.lift();
+    app.layer()?.remove();
+  }
+
   addEventListener("DOMContentLoaded", () => {
-    if (!style.isConnected) document.head.appendChild(style);
+    if (style && !style.isConnected) document.head.appendChild(style);
     // A view that draws its own comment control opts out with <meta name="jelly-comment" content="off">.
-    const optOut = document.querySelector('meta[name="jelly-comment"]')?.content === "off";
-    if (!embedded && !optOut && share?.can_act !== false) ui().appendChild(btn);
+    const optOut = boot.app || !app && document.querySelector('meta[name="jelly-comment"]')?.content === "off";
+    if (!embedded && !optOut && share?.can_act !== false && !(app && agentMode)) ui().appendChild(btn);
     drawMarkers();
     drawWorking();
     drawSend();
-    new ResizeObserver(queueDraw).observe(document.body);
-    addEventListener("resize", queueDraw);
+    new ResizeObserver(pageChanged).observe(document.body);
   });
   subs.push(() => setTimeout(drawMarkers, 0));
   btn.onclick = (e) => { e.stopPropagation(); setMode(!commenting); };
@@ -1320,7 +1433,7 @@
   // close what the person was commenting on. Window capture runs before any view listener.
   addEventListener("keydown", (e) => {
     if (e.key !== "Escape" || !commenting || keyTarget(e).closest?.(".jf-pop")) return;
-    e.stopPropagation();
+    if (app) { e.preventDefault(); e.stopImmediatePropagation(); } else e.stopPropagation();
     setMode(false);
   }, true);
   // On the jelly page, a key the jelly does not use goes up to the page, which
@@ -1346,18 +1459,19 @@
       else setMode(!commenting);
     });
   });
+  // In an app, Option with a click is the app's.
+  const alt = (e) => e.altKey && !app;
   addEventListener("mouseover", (e) => {
-    if (!(commenting || e.altKey || hands.pointing()) || hands.busy() || isOurs(e.target)) return;
-    hovered?.classList.remove("jf-hover");
-    hovered = e.target;
-    hovered.classList.add("jf-hover");
+    if (!(commenting || alt(e) || hands.pointing()) || hands.busy() || isOurs(e.target)) return;
+    hover(e.target);
   });
   addEventListener("click", (e) => {
-    if (!(commenting || e.altKey) || hands.busy() || isOurs(e.target)) return;
+    if (!(commenting || alt(e)) || hands.busy() || isOurs(e.target)) return;
     e.preventDefault();
-    e.stopPropagation();
-    e.target.classList.remove("jf-hover");
+    if (app) e.stopImmediatePropagation(); else e.stopPropagation();
+    hover(null);
     setMode(false);
     hands.compose(e.target, e.clientX, e.clientY);
   }, true);
+  app?.isolate();
 })();

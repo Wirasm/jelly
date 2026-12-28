@@ -141,17 +141,19 @@ impl Reel {
 impl Devtools {
     /// Connects to a browser that is starting, and attaches to its page.
     async fn open(child: &mut tokio::process::Child, profile: &std::path::Path) -> Result<Self, String> {
-        // The file holds the port, then the browser's socket path.
-        let socket = loop {
+        // The file holds the port, then the browser's socket path. It is there a
+        // moment before the browser answers, and on a busy machine a long one.
+        let mut cdp = loop {
             if let Ok(Some(status)) = child.try_wait() {
                 return Err(format!("the browser failed ({status})"));
             }
             if let Some((port, path)) = tokio::fs::read_to_string(profile.join("DevToolsActivePort")).await.ok().as_deref().and_then(|s| s.split_once('\n')) {
-                if !path.trim().is_empty() { break format!("ws://127.0.0.1:{port}{}", path.trim()); }
+                if !path.trim().is_empty() {
+                    if let Ok(cdp) = Devtools::connect(&format!("ws://127.0.0.1:{port}{}", path.trim())).await { break cdp; }
+                }
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         };
-        let mut cdp = Devtools::connect(&socket).await?;
         let targets = cdp.call("Target.getTargets", json!({})).await?;
         let page = targets["targetInfos"].as_array().into_iter().flatten().find(|t| t["type"] == "page").ok_or("the browser opened no page")?;
         cdp.attach(&page["targetId"]).await?;
@@ -208,6 +210,11 @@ impl Devtools {
             return Err(thrown(e).unwrap_or_else(|| "its script failed".into()));
         }
         Ok(said["result"]["value"].clone())
+    }
+
+    /// The events that came since last asked, by method.
+    pub(super) fn came(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.events)
     }
 
     /// Forgets the events that came, so `event` waits for a new one.

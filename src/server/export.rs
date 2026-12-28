@@ -7,6 +7,7 @@ use super::*;
 pub(super) async fn share(State(app): State<Shared>, Path(name): Path<String>) -> Result<Html<String>, ApiError> {
     use base64::Engine as _;
     use lol_html::html_content::UserData as _;
+    app.not_wrapped(&name, wrap::NO_SHARE)?;
     let (j, dir, files) = {
         let store = app.store.lock().expect("store lock");
         let j = store.get(&name)?.clone();
