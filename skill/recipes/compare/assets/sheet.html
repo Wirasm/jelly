@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sheet over the list</title><link rel="stylesheet" href="example.css"></head>
+<body>
+<section>
+<div class="app"><div class="row" style="justify-content:space-between"><h1>Team</h1><button class="btn" data-go="1">Invite</button></div><p>3 members</p><ul class="list"><li><span>Ana Ruiz</span><span>Admin</span></li><li><span>Bo Lind</span><span>Member</span></li><li><span>Chidi Obi</span><span>Member</span></li></ul></div>
+</section>
+<section hidden>
+<div class="app"><div class="row" style="justify-content:space-between"><h1>Team</h1><button class="btn">Invite</button></div><p>3 members</p><div class="sheet"><label class="field"><span>Email</span><input value="dana@company.com"></label><label class="field"><span>Role</span><select><option>Member</option><option>Admin</option></select></label><div class="row"><button class="btn" data-go="2">Send invite</button><button class="btn quiet" data-go="0">Cancel</button></div></div></div>
+</section>
+<section hidden>
+<div class="app"><div class="row" style="justify-content:space-between"><h1>Team</h1><button class="btn">Invite</button></div><p>3 members, 1 invited</p><ul class="list"><li><span>dana@company.com</span><span class="ok">Invite sent</span></li><li><span>Ana Ruiz</span><span>Admin</span></li><li><span>Bo Lind</span><span>Member</span></li><li><span>Chidi Obi</span><span>Member</span></li></ul></div>
+</section>
+<script>
+// The same moments in every version, so the wall can bring them all to one: #list and #sent.
+const steps = [...document.querySelectorAll("section")], at = { list: 0, sent: steps.length - 1 };
+const go = (i) => steps.forEach((s, k) => { s.hidden = k !== i; });
+document.addEventListener("click", (e) => { const b = e.target.closest("[data-go]"); if (b) go(+b.dataset.go); });
+const moment = () => go(at[location.hash.slice(1)] ?? 0);
+addEventListener("hashchange", moment); moment();
+</script>
+</body></html>

@@ -7,6 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const SKILL: &str = include_str!("../skill/SKILL.md");
+const CRAFT: &str = include_str!("../skill/craft.md");
 const PI_EXTENSION: &str = include_str!("../assets/pi-extension.ts");
 /// Runs at the start of every Claude Code turn; prints nothing when nothing is new.
 const HOOK: &str = "jelly hear --hook";
@@ -39,7 +40,7 @@ pub struct Item {
 }
 
 enum Kind {
-    /// The skill folder: SKILL.md and the recipes it points at.
+    /// The skill folder: SKILL.md, craft.md and the recipes it points at.
     Skill,
     /// A command among Claude Code's hooks for `event`, for the tool `matcher` names.
     Hook { event: &'static str, matcher: Option<&'static str>, command: &'static str },
@@ -106,7 +107,7 @@ pub fn run(home: &Path, dry_run: bool) -> Result<Vec<String>, String> {
 /// Every file of the skill folder, by its path inside it.
 fn skill_files() -> impl Iterator<Item = (PathBuf, &'static [u8])> {
     let recipes = RECIPES.iter().flat_map(|r| r.files.iter().map(|(path, bytes)| (Path::new("recipes").join(r.name).join(path), *bytes)));
-    std::iter::once((PathBuf::from("SKILL.md"), SKILL.as_bytes())).chain(recipes)
+    [("SKILL.md", SKILL), ("craft.md", CRAFT)].into_iter().map(|(name, text)| (PathBuf::from(name), text.as_bytes())).chain(recipes)
 }
 
 impl Item {
@@ -265,7 +266,7 @@ mod tests {
         let out = run(home.path(), false).unwrap().join("\n");
         assert!(fs::read_to_string(at(".claude/skills/jelly/SKILL.md")).unwrap().starts_with("---"));
         assert!(at(".claude/skills/jelly/recipes/plan/RECIPE.md").exists());
-        assert!(at(".pi/agent/skills/jelly/SKILL.md").exists());
+        assert!(at(".pi/agent/skills/jelly/SKILL.md").exists() && at(".pi/agent/skills/jelly/craft.md").exists());
         assert!(fs::read_to_string(at(".pi/agent/extensions/jelly.ts")).unwrap().contains("sendUserMessage"));
         #[cfg(unix)]
         assert!(out.contains("left alone: it is a link") && !at(".codex/skills/jelly/SKILL.md").exists(), "{out}");

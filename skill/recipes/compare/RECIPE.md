@@ -1,76 +1,41 @@
 # compare
 
-**Use when** the person asked for a prototype, a spike or a few takes on one
-feature, and has to choose between them by using them. It shows the versions
-side by side in one page: they switch version, walk each flow step by step,
-comment on any part of any step, and pick one. It answers "which of these, and
-what would I change in it?"
+**Use when** the person has to choose between prototypes, takes or designs by using them. Every version runs live on one wall, side by side.
+
+Each version is a page of its own, made any way you like. The wall adds only
+what comparing needs: all of them at once, one large with the others beside it,
+or all in the same place so that what differs jumps out (Flip); desktop or phone
+size; every version moved to the same moment with one press; comment and pick.
 
 ```bash
-# Write your own state.json. To change the frame: jelly recipes compare --out DIR
-jelly make invite --recipe compare --state state.json --about "Invite flow: three takes"
-jelly asset invite path/to/the/products/app.css      # then name it in state.css
-jelly look invite                             # fix every `!` and `error` line; look again on a `failed` one
-jelly try invite --click "[data-version=sheet]" --click ".jc-screen:not([hidden]) [data-next]"
+jelly make invite-inline --from ./inline      # each version is a jelly, with its own state and verbs
+jelly make invite-sheet --from ./sheet
+jelly make invite --recipe compare --state state.json --about "Inviting a teammate: two takes"
+jelly look invite && jelly try invite --click "#v-sheet .pick"
 jelly hear --wait invite                      # in the background: wakes you when they pick
 ```
 
-The example `state.json` and `assets/example.css` are a made-up product. Replace
-both. Only the frame is jelly's: the bar on top and the rules for walking a flow.
+```json
+{ "question": "Which way to invite a teammate?", "size": "desktop",
+  "recommend": "inline", "why": "Two steps instead of three, and the list stays in view.",
+  "moments": [{ "id": "empty", "label": "Nobody invited" }, { "id": "sent", "label": "Sent" }],
+  "versions": [{ "id": "inline", "label": "Inline row", "note": "The form is a row in the list", "src": "shop:invite-inline" },
+               { "id": "sheet", "label": "Sheet", "note": "The form slides over the list", "src": "shop:invite-sheet" }] }
+```
 
-## The one rule: the screens are the product, not jelly
+- `src` is a jelly's full id, a page added with `jelly asset` (`assets/a.html`,
+  as in the example) or an address. Make it a jelly when you want comments: a
+  comment lands on that jelly, on the part they clicked, and `jelly hear` has it.
+  `jelly shape` one version and it changes on the wall. A wall of other jellies
+  works on this daemon, not on a share link: share the versions themselves.
+- `moments` is what makes a comparison fair: the same situation in every version.
+  A page is brought to a moment by its address, `#sent`; listen for `hashchange`
+  and read `location.hash` on load. Pick the moments that decide it, such as the
+  empty state, the error and the crowded one, not the steps of a tour.
+- Versions that differ in one idea each teach more than three polished cousins.
+  Say that idea in `note`. Include the one you would not have built.
+- When the versions are for the person's product, they are made of the product:
+  its stylesheets, its markup, `jelly capture` of the real screen.
 
-What is under the bar must look like the product the person is building, not
-like a jelly recipe and not like your own taste.
-
-- **Use the project's own stylesheets.** Add the built CSS as an asset and list
-  it in `css`. If the project has a DESIGN.md, a token file or a component
-  library, read it before you write a step.
-- **Use the project's own markup.** Copy the class names and structure its real
-  components produce. A button is the product's button.
-- **No library of jelly components here.** The frame knows nothing about looks
-  and gives the screens no CSS.
-
-## State
-
-| Key | What goes in it |
-| --- | --- |
-| `title` | The feature, in a few words. |
-| `question` | What they are choosing, as a question. Shown in the bar. |
-| `css` | Stylesheets for the screens, in order: `assets/<file>` or a URL the person's browser can reach. |
-| `versions[]` | `id` (lowercase, digits, dashes), `label` (two or three words), `note` (one line: what is different about this one), `steps[]`. |
-| `versions[].steps[]` | `label` (one word) and `html`: that screen, as the product would render it. |
-| `recommend`, `why` | The version you would pick, and one line on why. Leave both out if you have no view. |
-| `picked` | Written by `pick`: `{"id", "by", "at_ms"}`. |
-
-## Walking a flow
-
-Inside a step's HTML, mark the controls that move the flow:
-
-- `data-next` goes to the next step, `data-back` to the one before.
-- `data-go="3"` goes to step 3.
-
-Everything else in a screen is inert: links and forms go nowhere. Steps are
-HTML, not scripts: a `<script>` in a step does not run. For behaviour inside one
-screen, change the view (`jelly recipes compare --out DIR`).
-
-Do not put `id` attributes in step HTML. Each screen sits in the page under the
-id `<version>-<step>` (`sheet-2`), and a comment's selector starts from the
-nearest id. That is how a comment tells you which version and step it is about.
-
-## What you hear
-
-- `pick {"id":"sheet"}` when they choose. The view also sends, so a
-  `jelly hear --wait` in the background wakes you. Switching version and
-  walking steps are looking around: the frame keeps them in the page (in
-  `sessionStorage`, so they outlive a `jelly shape`) and calls no verb.
-- Comments, each with a selector like `#sheet-2 > div > button`: version
-  `sheet`, step 2, that button.
-
-Change a version while they look with `jelly set invite --at
-/versions/1/steps/0/html @step.html`: the person stays on the version and step they were on.
-
-## Verbs
-
-- `pick {"id"}`: the person's choice.
-- `unpick`: they changed their mind.
+You hear `pick {"id":"sheet"}`. Which version, size or moment they look at stays
+in their tab.

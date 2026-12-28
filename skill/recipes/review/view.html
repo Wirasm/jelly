@@ -1,321 +1,89 @@
 <!doctype html>
-<html class="jy">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>review</title>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Review</title>
 <style>
-  /* Plain on purpose. With a DESIGN.md in the project its tokens take over. */
-  :root {
-    --jelly-comment-inset: auto 10px 78px auto;
-    --bg: var(--jy-page); --card: var(--jy-card); --ink: var(--jy-ink); --ink-2: var(--jy-ink-2); --muted: var(--jy-muted); --line: var(--jy-line); --soft: var(--jy-soft);
-    --accent: var(--jy-action); --accent-ink: var(--jy-brand-text); --r: 14px;
-    --good: var(--jy-good); --good-soft: var(--jy-good-soft); --warn: var(--jy-warn); --warn-soft: var(--jy-warn-soft); --bad: var(--jy-bad); --idle: var(--jy-idle);
-    --on: #fff;
-    --term: #17141c; --term-ink: #e9e4ee; --add: #e6f6e9; --del: #fdeceb; --hunk: #eef1f8;
-    color-scheme: light;
-    font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  }
-  @media (prefers-color-scheme: dark) { :root {
-    --on: #15131a;
-    --term: #0d0b11; --add: #17301e; --del: #3a1c1c; --hunk: #22263a;
-    color-scheme: dark;
-  } }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--ink); }
-  button { font: inherit; color: inherit; cursor: pointer; }
-  .wrap { max-width: 960px; margin: 0 auto; padding: 22px 20px 120px; }
-  h1 { font-size: 24px; line-height: 1.2; letter-spacing: -.02em; margin: 0; text-wrap: balance; }
-  #ask { margin: 6px 0 0; color: var(--muted); font-size: 14px; }
-  #ask::before { content: "“"; } #ask::after { content: "”"; }
-
-  /* ---- the map: what you asked for, wired to the changes made for it ---- */
-  #map { position: relative; display: grid; grid-template-columns: 1fr 1fr; gap: 0 90px; margin-top: 22px; align-items: center; }
-  #wires { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
-  #wires path { fill: none; stroke-width: 2.5; opacity: .55; }
-  .col { display: grid; gap: 10px; position: relative; z-index: 1; }
-  .col > small { font: 600 11px ui-monospace, Menlo, monospace; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
-  .node { all: unset; box-sizing: border-box; cursor: pointer; display: flex; gap: 10px; align-items: center; padding: 9px 12px; border-radius: var(--r);
-    background: var(--card); border: 1.5px solid var(--line); border-left: 6px solid var(--c, var(--idle)); font-size: 14px; line-height: 1.3; }
-  .node.on { border-color: var(--c, var(--ink)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c, var(--ink)) 22%, transparent); }
-  .node .dot { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font: 700 13px -apple-system, sans-serif; color: var(--c-on, var(--on)); background: var(--c, var(--idle)); }
-  .node .t { flex: 1; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .node .n { font: 12px ui-monospace, Menlo, monospace; color: var(--muted); white-space: nowrap; }
-  .node .q { flex: none; width: 20px; height: 20px; border-radius: 50%; background: var(--accent); color: #fff; font: 700 12px -apple-system, sans-serif; display: grid; place-items: center; }
-  .open { --c: var(--accent); --c-on: #fff; } .approved { --c: var(--good); } .change, .question { --c: var(--warn); --c-on: #1f1a1d; } .mech { --c: var(--idle); --c-on: var(--ink); }
-  .seen, .tested { --c: var(--good); } .unverified { --c: var(--warn); --c-on: #1f1a1d; } .fails { --c: var(--bad); --c-on: var(--on); }
-  .node.gap { border-style: dashed; cursor: default; --c: var(--warn); --c-on: #1f1a1d; } .node.gap.outside, .node.gap.regression { --c: var(--bad); --c-on: var(--on); }
-
-  /* Every changed line, as one bar: a segment per change, red for lines in none. */
-  #lines { margin-top: 18px; }
-  #lines .bar { display: flex; height: 14px; border-radius: 7px; overflow: hidden; gap: 2px; }
-  #lines .bar i { all: unset; cursor: pointer; min-width: 4px; background: var(--c, var(--idle)); }
-  #lines .bar i.on { outline: 2px solid var(--ink); outline-offset: -2px; }
-  #lines .bar i.lost { --c: var(--bad); background-image: repeating-linear-gradient(45deg, transparent 0 4px, rgba(255,255,255,.45) 4px 8px); cursor: default; }
-  #lines .cap { display: flex; justify-content: space-between; font-size: 12.5px; color: var(--muted); margin-top: 5px; }
-  #lines .cap .off { color: var(--bad); font-weight: 600; }
-
-  /* ---- the stage: one thing at a time ---- */
-  #stage { margin-top: 22px; }
-  .card { background: var(--card); border: 1.5px solid var(--line); border-top: 5px solid var(--c, var(--idle)); border-radius: var(--r); padding: 18px 20px; }
-  .crumbs { display: flex; gap: 8px; align-items: center; font-size: 12.5px; color: var(--muted); flex-wrap: wrap; }
-  .crumbs .nav { margin-left: auto; display: flex; gap: 6px; }
-  .crumbs .nav button { width: 32px; height: 32px; border-radius: 50%; border: 1.5px solid var(--line); background: var(--card); font-size: 16px; line-height: 1; }
-  .chip { font: 600 11.5px -apple-system, sans-serif; padding: 2px 8px; border-radius: 99px; background: var(--soft); color: var(--ink-2); white-space: nowrap; }
-  .chip.high { background: var(--bad); color: var(--on); } .chip.medium { background: var(--warn-soft); color: var(--ink); } .chip.low { background: var(--good-soft); color: var(--ink); }
-  .card h2 { margin: 8px 0 0; font-size: 21px; line-height: 1.25; letter-spacing: -.01em; }
-  .why { margin: 4px 0 0; color: var(--ink-2); }
-
-  .hero { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 14px; }
-  .hero.one { grid-template-columns: 1fr; }
-  .pane { min-width: 0; border-radius: 10px; overflow: hidden; border: 2px solid var(--idle); background: var(--term); }
-  .pane.after { border-color: var(--good); }
-  .pane > b { display: block; font: 600 11px ui-monospace, Menlo, monospace; letter-spacing: .08em; text-transform: uppercase; padding: 5px 10px; background: var(--idle); color: var(--ink); }
-  .pane.after > b { background: var(--good); color: var(--on); }
-  .pane pre { margin: 0; padding: 12px; color: var(--term-ink); white-space: pre-wrap; overflow-wrap: anywhere; font: 12.5px/1.55 ui-monospace, Menlo, monospace; }
-  .pane pre .p { opacity: .55; }
-  .pane iframe { display: block; width: 100%; height: 260px; border: 0; background: #fff; }
-  .pane img { display: block; width: 100%; }
-  .wipe { position: relative; margin-top: 14px; border-radius: 10px; overflow: hidden; border: 2px solid var(--good); line-height: 0; }
-  .wipe img { display: block; width: 100%; }
-  .wipe .b { position: absolute; inset: 0; width: var(--w, 50%); overflow: hidden; border-right: 2px solid #fff; }
-  .wipe .b img { width: auto; height: 100%; max-width: none; }
-  .wipe input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: ew-resize; margin: 0; }
-  .wipe .tag { position: absolute; top: 8px; font: 600 11px/1.6 ui-monospace, monospace; padding: 1px 8px; border-radius: 99px; background: rgba(0,0,0,.65); color: #fff; }
-  .wipe .tag.l { left: 8px; } .wipe .tag.r { right: 8px; }
-  .cap2 { font-size: 13px; color: var(--muted); margin-top: 6px; }
-
-  .stat { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 14px; font: 12.5px ui-monospace, Menlo, monospace; color: var(--muted); }
-  .boxes { display: flex; gap: 2px; } .boxes i { width: 10px; height: 10px; border-radius: 2px; background: var(--line); } .boxes i.a { background: var(--good); } .boxes i.d { background: var(--bad); }
-  details > summary { cursor: pointer; color: var(--muted); font-size: 13px; margin-top: 8px; }
-  pre.diff { margin: 6px 0 0; font: 12.5px/1.5 ui-monospace, Menlo, monospace; overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; padding: 6px 0; }
-  .diff span { display: block; padding: 0 10px; min-width: max-content; white-space: pre; }
-  .diff .a { background: var(--add); } .diff .d { background: var(--del); } .diff .h { background: var(--hunk); color: var(--muted); } .diff .f { color: var(--muted); font-weight: 600; }
-  pre.ev { margin: 6px 0 0; background: var(--term); color: var(--term-ink); padding: 12px; border-radius: 10px; white-space: pre-wrap; overflow-wrap: anywhere; font: 12.5px/1.55 ui-monospace, Menlo, monospace; }
-
-  .talk { margin-top: 12px; display: grid; gap: 6px; }
-  .said { padding: 8px 12px; border-radius: 12px 12px 12px 2px; background: var(--warn-soft); max-width: 85%; }
-  .said.agent { background: var(--soft); border-radius: 12px 12px 2px 12px; justify-self: end; }
-  .said b { font-size: 11.5px; display: block; color: var(--muted); } .said span { white-space: pre-wrap; }
-  .since { margin-top: 14px; font: 600 11px ui-monospace, Menlo, monospace; letter-spacing: .08em; text-transform: uppercase; color: var(--accent-ink); }
-
-  .act { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; align-items: center; }
-  .act button { border: 1.5px solid var(--line); background: var(--card); border-radius: 12px; padding: 10px 18px; font-weight: 600; }
-  .act button.yes, .compose button, #go button { background: var(--good); border-color: var(--good); color: var(--on); }
-  .act .verdict { font-weight: 700; color: var(--good); font-size: 16px; }
-  .act .undo { border: 0; background: none; color: var(--muted); font-weight: 500; padding: 10px 4px; text-decoration: underline; }
-  .compose { display: flex; gap: 8px; margin-top: 10px; align-items: flex-end; }
-  .compose textarea { flex: 1; min-height: 46px; font: inherit; color: var(--ink); background: var(--card); border: 1.5px solid var(--line); border-radius: 12px; padding: 9px 11px; resize: vertical; }
-  .compose textarea:focus { outline: none; border-color: var(--accent); }
-  .compose button { border: 0; border-radius: 12px; padding: 11px 18px; font-weight: 600; }
-
-  #whole-row { margin-top: 18px; }
-  /* ---- go: progress and the next step, always in reach ---- */
-  #go { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; background: color-mix(in srgb, var(--bg) 94%, transparent); backdrop-filter: blur(10px); border-top: 1px solid var(--line); }
-  #go .in { max-width: 960px; margin: 0 auto; padding: 10px 20px; display: flex; gap: 14px; align-items: center; }
-  #go svg { flex: none; } #go circle { fill: none; stroke-width: 5; } #go .bg { stroke: var(--line); } #go .fg { stroke: var(--good); stroke-linecap: round; transition: stroke-dasharray .4s; }
-  #go .txt { flex: 1; min-width: 0; line-height: 1.3; } #go .txt b { display: block; } #go .txt span { color: var(--muted); font-size: 13px; }
-  #go button { border: 0; border-radius: 12px; padding: 11px 26px; font-weight: 700; font-size: 16px; }
-  #go button[disabled] { background: var(--idle); cursor: default; }
-  @media (max-width: 640px) {
-    :root { --jelly-comment-inset: auto 10px 90px auto; }
-    #map { gap: 0 34px; } .node { padding: 8px 9px; font-size: 13px; gap: 7px; } .node .n { display: none; }
-    .hero { grid-template-columns: 1fr; } .card { padding: 14px; } .card h2 { font-size: 19px; } .said { max-width: 100%; }
-  }
-</style>
-</head>
-<body>
-<div class="wrap">
-  <h1 id="title"></h1>
-  <p id="ask"></p>
-  <div id="map"><svg id="wires"></svg><div class="col" id="outs"></div><div class="col" id="blocks"></div></div>
-  <div id="lines"></div>
-  <div id="stage"></div>
-  <div id="whole-row"><details id="whole"><summary>The whole diff</summary><div id="whole-body"></div></details></div>
-</div>
-<div id="go"></div>
+/* A light table: film frames on it, and a red grease pencil where a try failed. */
+:root{color-scheme:light;--table:#e9edf0;--ink:#101417;--soft:#55616a;--film:#0c0e10;--red:#d8261c;--ok:#0b6b57;--line:#b9c3ca;--jelly-comment-inset:12px 14px auto auto;--jelly-send-inset:auto auto 14px 14px}
+*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:radial-gradient(120vw 80vh at 40% 0,#fbfcfd,var(--table) 75%) fixed;color:var(--ink);font:17px/1.45 "Avenir Next","Segoe UI",system-ui,sans-serif}
+main{max-width:1360px;margin:0 auto;padding:clamp(20px,2.8vw,34px) clamp(16px,3.4vw,48px) 130px}
+h1{font-size:clamp(32px,4vw,58px);line-height:1;letter-spacing:-.028em;font-weight:700;margin:0;max-width:17em;text-wrap:balance}#sub{max-width:62em;margin:12px 0 0;color:var(--soft)}
+button{font:inherit;color:inherit;cursor:pointer}:focus-visible{outline:3px solid #1467d6;outline-offset:3px}
+/* the way here */
+#way{position:relative;margin:16px 0 4px;display:grid;grid-auto-flow:column;grid-auto-columns:1fr}
+#way svg{position:absolute;inset:0;width:100%;height:92px;overflow:visible;pointer-events:none}
+.stop{background:none;border:0;text-align:left;padding:98px 14px 10px 0;position:relative;display:flex;flex-direction:column;font-size:15px;line-height:1.36;color:var(--soft)}.stop b{display:block;color:var(--ink);font-weight:600;font-size:16px}.stop time{display:block;font-size:14px}
+.stop .n{position:absolute;left:9px;font-weight:700;font-size:26px;letter-spacing:-.02em;color:var(--ink);font-variant-numeric:tabular-nums}.stop .n small{font-weight:500;font-size:14px;color:var(--soft);letter-spacing:0}
+.stop[aria-pressed=true] b{text-decoration:underline;text-decoration-thickness:3px;text-underline-offset:5px}.stop:hover b{color:#1467d6}
+#found{font-size:18px;margin:8px 0 16px;max-width:none;min-height:1.5em}
+/* the frames */
+#sheet{display:grid;grid-template-columns:repeat(5,1fr);gap:16px 6px;background:none}
+.f{border:0;padding:0;background:none;text-align:left;position:relative;display:flex;flex-direction:column}
+.pic{position:relative;display:block;aspect-ratio:3/2;background:var(--film);border:solid var(--film);border-width:13px 7px;overflow:hidden}.pic::before,.pic::after{content:"";position:absolute;left:0;right:0;height:5px;background:repeating-linear-gradient(90deg,var(--table) 0 8px,transparent 8px 17px);z-index:1}.pic::before{top:-9px}.pic::after{bottom:-9px}.f .pic{overflow:visible}
+.pic video,.pic img{width:100%;height:100%;object-fit:contain;display:block}.pic pre{margin:0;height:100%;overflow:hidden;color:#cfe3d9;font:11px/1.4 ui-monospace,Menlo,monospace;padding:8px;white-space:pre-wrap}
+.pic .x{position:absolute;inset:-6px;width:calc(100% + 12px);height:calc(100% + 12px);z-index:2;pointer-events:none}.pic .x path{fill:none;stroke:var(--red);stroke-width:4;stroke-linecap:round;opacity:.9}
+.cap{padding:8px 8px 0 2px;font-size:15.5px;line-height:1.3;font-weight:500}.cap i{display:block;font-style:normal;font-weight:400;color:var(--red);font-size:14.5px;margin-top:2px}.cap u{display:block;text-decoration:none;color:#1467d6;font-weight:500;font-size:14.5px}
+.f:hover .cap{text-decoration:underline;text-underline-offset:3px}.f.none .pic{display:grid;place-items:center;color:#8d999f;font-size:14.5px;text-align:center}
+.f.unseen .pic{background:#cfd7dc;border-color:#aeb9c0;color:#39444b;font-size:16px;display:grid;place-items:center;text-align:center;padding:4px}.f.unseen .pic::before,.f.unseen .pic::after{opacity:.6}
+/* decide */
+#decide{position:fixed;left:0;right:0;bottom:0;background:#101417;color:#fff;padding:12px clamp(16px,3.4vw,48px);display:flex;gap:10px 14px;align-items:center;flex-wrap:wrap;z-index:5}#decide p{margin:0 auto 0 0;font-size:16.5px;padding-left:0}#decide button{background:none;border:1.5px solid #ffffff66;color:#fff;padding:8px 16px;border-radius:2px;font-weight:600}#decide button.best{background:#fff;color:#101417;border-color:#fff}#decide button.gap{border:0;padding:4px 0 4px 10px;font-weight:500;color:#ffb3ab;text-decoration:underline;text-underline-offset:4px}#decide button:hover{border-color:#fff;text-decoration:underline}
+/* one film */
+#film{position:fixed;inset:0;z-index:10;background:#0c0e10;color:#fff;overflow:auto}
+#big{min-height:100%;padding:22px clamp(16px,3vw,44px) 30px;display:flex;flex-direction:column;gap:14px}#big h2{font-size:clamp(25px,2.7vw,40px);line-height:1.08;letter-spacing:-.02em;margin:0;max-width:24em}#big .how{color:#aebac1;margin:0;max-width:52em}
+#two{display:grid;grid-template-columns:1fr 1fr;gap:18px}#two figure{margin:0}#two video,#two img{width:100%;max-height:58vh;object-fit:contain;background:#000;display:block}#two pre{background:#000;padding:16px;margin:0;font:14px/1.5 ui-monospace,Menlo,monospace;max-height:58vh;overflow:auto;white-space:pre-wrap}#two figcaption{padding-top:8px;font-size:16px}#two figcaption b{display:block}#two .bad{color:#ff8b80}#two .good{color:#79dcc0}
+#big .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}#big .row span{color:#aebac1;margin-right:4px}#big .row button{background:none;border:1.5px solid #ffffff4d;border-radius:2px;color:#fff;padding:7px 14px}#big .row button:hover,#big .row button.on{border-color:#fff;background:#fff;color:#101417}
+#shut{align-self:flex-start;padding:0;background:none;border:0;color:#fff;font-size:17px;text-decoration:underline;text-underline-offset:4px}
+#code{margin-top:44px;color:var(--soft);font-size:15.5px}a{color:inherit}
+@media(max-width:1000px){#sheet{grid-template-columns:repeat(3,1fr)}}
+@media(max-width:760px){#way{grid-auto-columns:62%;overflow-x:auto;scroll-snap-type:x mandatory;margin-right:-16px}#way svg{width:var(--w)}.stop{scroll-snap-align:start}#sheet{grid-template-columns:1fr 1fr}#two{grid-template-columns:1fr}#two video{max-height:38vh}h1{padding-top:26px}#decide p{width:100%}#decide button{padding:7px 12px;font-size:15.5px}}
+</style></head><body>
+<main><h1 id="lead"></h1><p id="sub"></p><div id="way" role="group" aria-label="The way here"></div><p id="found" aria-live="polite"></p><div id="sheet"></div><p id="code"></p></main>
+<div id="decide"></div><section id="film" role="dialog" aria-modal="true" aria-label="One try" hidden><div id="big"></div></section>
 <script>
-const $ = (id) => document.getElementById(id);
-const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-const STATUS = { seen: "Seen working", tested: "Covered by a test", unverified: "Not verified", fails: "Checked: it fails" };
-const MARK = { seen: "✓", tested: "✓", unverified: "?", fails: "✕", approved: "✓", change: "↩", question: "?", open: "", mech: "" };
-const KIND = { skipped: "Skipped", unverified: "Not verified", outside: "Outside your ask", regression: "Broke" };
-
-// Changed lines in a unified diff: + and - lines, not the file headers.
-const count = (diff, sign) => String(diff || "").split("\n").filter((l) => l[0] === sign && !/^(\+\+\+|---)( |$)/.test(l)).length;
-const changed = (diff) => count(diff, "+") + count(diff, "-");
-const diffHtml = (diff, id) => `<pre class="diff">${String(diff || "").replace(/\n$/, "").split("\n").map((l, i) => {
-  const c = /^(\+\+\+|---) /.test(l) ? "f" : l[0] === "+" ? "a" : l[0] === "-" ? "d" : l.startsWith("@@") ? "h" : "";
-  return `<span id="${id}-L${i + 1}"${c ? ` class="${c}"` : ""}>${esc(l) || " "}</span>`;
-}).join("")}</pre>`;
-const term = (text) => esc(text).split("\n").map((l) => (l.startsWith("$ ") ? `<span class="p">$</span>${l.slice(1)}` : l)).join("\n");
-const who = (by) => (by === jelly.person.by ? "You" : jelly.who(by));
-const st = (g) => g.verdict?.kind || (g.mechanical ? "mech" : "open");
-const serves = (g) => [].concat(g.outcome || []); // one outcome id, or several
-const asksAt = (g) => jelly.person.asks.filter((a) => a.anchor?.selector === `#g-${g.id}` && !a.answer && !a.unasked).length;
-
-// What is only on this screen: what is on the stage, and which composer is open.
-let sel = null;       // "g:<id>" or "o:<id>"
-let composing = null; // { group, kind }
-let wholeDiff = null; // text of assets/full.diff once loaded, false if there is none
-
-// The picture of a change: before and after. Terminal text, images, or live HTML.
-// `show` may be a list of pictures; `labels` renames the two sides, and
-// `compare: "side"` puts two images next to each other instead of under a slider.
-function hero(show, id) {
-  if (Array.isArray(show)) return show.map((s, i) => hero(s, `${id}-${i + 1}`)).join("");
-  if (!show) return "";
-  const kind = show.kind || "terminal", [lb, la] = show.labels || ["before", "after"];
-  if (kind === "image" && show.before && show.after && show.compare !== "side") {
-    return `<div class="wipe" id="${id}-show"><img src="${esc(show.after)}" alt="after"><div class="b"><img src="${esc(show.before)}" alt="before"></div>
-      <span class="tag l">${esc(lb)}</span><span class="tag r">${esc(la)}</span><input type="range" min="0" max="100" value="50" aria-label="Drag to compare before and after"></div>${show.caption ? `<div class="cap2">${esc(show.caption)}</div>` : ""}`;
-  }
-  const pane = (side, v) => v == null ? "" : `<div class="pane ${side}" id="${id}-${side}"><b>${esc(side === "before" ? lb : la)}</b>${
-    kind === "html" ? `<iframe sandbox="allow-scripts" srcdoc="${esc(v)}" title="${side}"></iframe>` : kind === "image" ? `<img src="${esc(v)}" alt="${side}">` : `<pre>${term(v)}</pre>`}</div>`;
-  const both = show.before != null && show.after != null;
-  return `<div class="hero${both ? "" : " one"}">${pane("before", show.before)}${pane("after", show.after)}</div>${show.caption ? `<div class="cap2">${esc(show.caption)}</div>` : ""}`;
+const $ = (i) => document.getElementById(i), esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+let s = jelly.state, at = null, open = null, drawn = "";
+const last = () => s.stops[s.stops.length - 1].id, tried = (stop) => s.claims.filter((c) => c.proof?.[stop]).length, passing = (stop) => s.claims.filter((c) => c.proof?.[stop]?.ok).length;
+const src = (f) => (/^(https?:|\/)/.test(f) ? f : (s.films || "assets/") + f);
+// What a proof is: a film, a picture, or the output of a command.
+const show = (p, big) => p.film ? `<video src="${esc(src(p.film))}" muted playsinline ${calm ? "controls" : "autoplay"} ${big ? "" : "loop"} preload="auto"></video>` : p.image ? `<img src="${esc(src(p.image))}" alt="${esc(p.why || "")}">` : `<pre>${esc(p.output || "")}</pre>`;
+const rough = (n) => { const j = (k) => ((n * 7919 + k * 104729) % 9) - 4; return `<svg class="x" viewBox="0 0 300 200" preserveAspectRatio="none" aria-hidden="true"><path vector-effect="non-scaling-stroke" d="M${18 + j(1)} ${14 + j(2)} C${90 + j(3)} ${70 + j(4)},${190 + j(5)} ${120 + j(6)},${284 + j(7)} ${188 + j(8)} M${280 + j(9)} ${12 + j(10)} C${200 + j(11)} ${66 + j(12)},${104 + j(13)} ${128 + j(14)},${16 + j(15)} ${186 + j(16)}"/></svg>`; };
+function draw() {
+  s = jelly.state; if (!s.stops?.some((x) => x.id === at)) at = last();
+  document.title = s.title || "Review"; $("lead").textContent = s.lead; $("sub").textContent = s.sub || "";
+  const total = s.claims.length, n = s.stops.length, Y = (st) => 88 - 76 * passing(st) / total;
+  const pts = s.stops.map((st, i) => [i / n * 100, Y(st.id)]);
+  $("way").innerHTML = `<svg viewBox="0 0 100 92" preserveAspectRatio="none" aria-hidden="true"><path d="M0 88H100" stroke="#b9c3ca" vector-effect="non-scaling-stroke"/><path d="${pts.map(([x, y], i) => (i ? `H${x}V${y}` : `M${x} ${y}`)).join("")}H100" fill="none" stroke="#101417" stroke-width="3" vector-effect="non-scaling-stroke"/></svg>` +
+    s.stops.map((st) => `<button class="stop" data-stop="${esc(st.id)}" aria-pressed="${st.id === at}"><span class="n" style="top:${Y(st.id) > 50 ? Y(st.id) - 38 : Y(st.id) + 8}px">${passing(st.id)} <small>of ${tried(st.id)}</small></span><time>${esc(st.when)}</time><b>${esc(st.did)}</b></button>`).join("");
+  $("way").style.setProperty("--w", $("way").scrollWidth + "px");
+  $("found").textContent = s.stops.find((x) => x.id === at).found || "";
+  const sig = JSON.stringify([at, s.claims, s.unseen]);
+  if (sig !== drawn) { drawn = sig;
+    $("sheet").innerHTML = s.claims.map((c, i) => { const p = c.proof?.[at];
+      return `<button class="f${p ? "" : " none"}" id="c-${esc(c.id)}" data-film="${esc(c.id)}"><span class="pic">${p ? show(p) + (p.ok ? "" : rough(i + 1)) : "Not tried yet"}</span><span class="cap">${esc(c.say)}${p && !p.ok ? `<i>${esc(p.why)}</i>` : ""}${c.doubt ? `<u>You asked: ${esc(c.doubt.want)}</u>` : ""}</span></button>`; }).join("") +
+      (s.unseen || []).map((c) => `<button class="f unseen" id="c-${esc(c.id)}" data-film="${esc(c.id)}"><span class="pic">Nobody has seen<br>this work</span><span class="cap">${esc(c.say)}${c.doubt ? `<u>You asked: ${esc(c.doubt.want)}</u>` : ""}</span></button>`).join(""); }
+  $("code").innerHTML = s.code ? `The code, if you want it: <a href="${esc(s.code.href)}" target="_blank" rel="noopener">${esc(s.code.label)}</a>` : "";
+  const d = s.options?.find((o) => o.id === s.decision?.id);
+  $("decide").innerHTML = s.done ? `<p>${esc(s.done.note)}</p>` : d ? `<p>You decided: ${esc(d.label)}.</p><button id="reopen">Change</button>` : `<p>${esc(s.ask || "What now?")}${s.unseen?.length ? ` <button class="gap" data-gap="1">${s.unseen.length === 1 ? "One thing" : `${s.unseen.length} things`} nobody has seen work</button>` : ""}</p>` + (s.options || []).map((o) => `<button data-decide="${esc(o.id)}" class="${o.id === s.recommend ? "best" : ""}" title="${esc(o.note || "")}">${esc(o.label)}</button>`).join("");
+  if (open) big();
 }
-
-function groupCard(g, state, i, n) {
-  const v = g.verdict, kind = st(g);
-  const o = (state.outcomes || []).find((o) => serves(g).includes(o.id));
-  const add = count(g.diff, "+"), del = count(g.diff, "-"), tot = add + del || 1;
-  const boxes = Array.from({ length: 5 }, (_, k) => (k < Math.round((add / tot) * 5) ? "a" : "d")).map((c) => `<i class="${add + del ? c : ""}"></i>`).join("");
-  const talk = [];
-  if (g.last && g.last.kind !== "approved") talk.push(`<div class="said"><b>${esc(who(g.last.by))} ${g.last.kind === "question" ? "asked" : "pushed back"}</b><span>${esc(g.last.note)}</span></div>`);
-  if (g.reply) talk.push(`<div class="said agent"><b>${esc(g.reply.by)}</b><span>${esc(g.reply.note)}</span></div>`);
-  if (v && v.kind !== "approved") talk.push(`<div class="said"><b>${esc(who(v.by))} ${v.kind === "question" ? "asked" : "pushed back"} · waiting on the agent</b><span>${esc(v.note)}</span></div>`);
-  const act = kind === "approved"
-    ? `<span class="verdict">✓ Approved</span><button class="undo" data-do="take_back">Take back</button>`
-    : `<button class="yes" data-do="approve">✓ Approve</button><button data-open="change">↩ Change this</button><button data-open="question">? Question</button>${v ? `<button class="undo" data-do="take_back">Take back</button>` : ""}`;
-  const picture = g.delta ? `<div class="since">Changed since you looked</div>${diffHtml(g.delta, `g-${g.id}-delta`)}` : hero(g.show, `g-${g.id}`);
-  return `<section class="card ${kind}" id="g-${esc(g.id)}" data-group="${esc(g.id)}">
-    <div class="crumbs"><span>Change ${i + 1} of ${n}</span><span class="chip ${esc(g.risk)}">${esc(g.risk || "?")} risk</span>${g.mechanical ? `<span class="chip">mechanical</span>` : ""}${o ? `<span>for “${esc(o.text)}”</span>` : ""}
-      <span class="nav"><button data-step="-1" aria-label="Previous change">‹</button><button data-step="1" aria-label="Next change">›</button></span></div>
-    <h2>${esc(g.intent)}</h2>
-    ${g.why ? `<p class="why">${esc(g.why)}</p>` : ""}
-    ${talk.length ? `<div class="talk">${talk.join("")}</div>` : ""}
-    ${picture}
-    <div class="stat"><span class="boxes">${boxes}</span><span>+${add} −${del}</span><span>${(g.files || []).map(esc).join(" · ")}</span></div>
-    <details id="g-${esc(g.id)}-diff"${picture ? "" : " open"}><summary>${g.delta ? "The full diff for this change" : "Diff"}</summary>${diffHtml(g.diff, `g-${g.id}`)}</details>
-    ${g.evidence ? `<details id="g-${esc(g.id)}-ev"><summary>Evidence</summary><pre class="ev">${term(g.evidence)}</pre></details>` : ""}
-    <div class="act">${act}</div>
-    ${composing?.group === g.id ? `<div class="compose"><textarea id="g-${esc(g.id)}-note" aria-label="${composing.kind === "question" ? "Your question" : "What should change"}" placeholder="${composing.kind === "question" ? "What do you want to know?" : "What should change?"}"></textarea><button data-send="${composing.kind}">Send</button></div>` : ""}
-  </section>`;
-}
-
-const outcomeCard = (o, state) => `<section class="card ${esc(o.status)}" id="o-${esc(o.id)}">
-    <div class="crumbs"><span>You asked for</span><span class="chip">${STATUS[o.status] || esc(o.status)}</span></div>
-    <h2>${esc(o.text)}</h2>
-    ${o.evidence ? `<pre class="ev">${term(o.evidence)}</pre>` : `<p class="why">No evidence was given.</p>`}
-    <div class="stat">${(state.groups || []).filter((g) => serves(g).includes(o.id)).map((g) => `<button class="chip" data-sel="g:${esc(g.id)}">${esc(g.intent)} ›</button>`).join("")}</div>
-  </section>`;
-
-function render(state) {
-  const opened = new Set([...document.querySelectorAll("details[open]")].map((d) => d.id));
-  const draft = document.querySelector(".compose textarea");
-  const kept = draft && { id: draft.id, value: draft.value, focus: document.activeElement === draft };
-
-  const groups = state.groups || [], outcomes = state.outcomes || [];
-  const approved = (g) => g.verdict?.kind === "approved";
-  // Start on what needs them: undecided first, then waiting on the agent.
-  const firstOpen = groups.find((g) => !g.verdict && !g.mechanical) || groups.find((g) => !g.verdict) || groups.find((g) => !approved(g)) || groups[0];
-  if (!sel || !(sel.startsWith("g:") ? groups : outcomes).some((x) => x.id === sel.slice(2))) sel = firstOpen ? `g:${firstOpen.id}` : null;
-
-  $("title").textContent = state.title || "Review";
-  $("ask").textContent = state.ask || "";
-
-  $("outs").innerHTML = `<small>You asked for</small>` + outcomes.map((o) => `<button class="node ${esc(o.status)}${sel === `o:${o.id}` ? " on" : ""}" data-sel="o:${esc(o.id)}" data-node="o:${esc(o.id)}" title="${STATUS[o.status] || ""}">
-      <span class="dot">${MARK[o.status] ?? ""}</span><span class="t">${esc(o.text)}</span></button>`).join("")
-    + (state.not_done || []).filter((n) => n.kind !== "outside" || !/^none\b/i.test(n.text)).map((n, i) => `<div class="node gap ${esc(n.kind)}" id="nd-${i}" title="${KIND[n.kind] || ""}"><span class="dot">${n.kind === "outside" || n.kind === "regression" ? "!" : "–"}</span><span class="t"><b>${KIND[n.kind] || esc(n.kind)}.</b> ${esc(n.text)}</span></div>`).join("");
-  $("blocks").innerHTML = `<small>What changed</small>` + groups.map((g) => { const q = asksAt(g); return `<button class="node ${st(g)}${sel === `g:${g.id}` ? " on" : ""}" data-sel="g:${esc(g.id)}" data-node="g:${esc(g.id)}" data-for="${esc(serves(g).join(" "))}" style="min-height:${Math.min(96, 44 + changed(g.diff) * 3)}px">
-      <span class="dot">${MARK[st(g)]}</span><span class="t">${esc(g.intent)}</span>${q ? `<span class="q" title="The agent asks you something here">?</span>` : ""}<span class="n">${changed(g.diff)}</span></button>`; }).join("");
-
-  // Every changed line should be in a change. Count against the whole diff when it is attached.
-  const grouped = groups.reduce((n, g) => n + changed(g.diff), 0);
-  const total = wholeDiff ? changed(wholeDiff) : state.total_lines;
-  const lost = total == null ? 0 : total - grouped;
-  $("lines").innerHTML = `<div class="bar" id="account">${groups.map((g) => `<i class="${st(g)}${sel === `g:${g.id}` ? " on" : ""}" data-sel="g:${esc(g.id)}" style="flex:${changed(g.diff) || 1}" title="${esc(g.intent)}: ${changed(g.diff)} lines"></i>`).join("")}${lost > 0 ? `<i class="lost" style="flex:${lost}" title="${lost} lines in no change"></i>` : ""}</div>
-    <div class="cap"><span>${total ?? grouped} changed lines${state.range ? ` · ${esc(state.range)}` : ""}</span><span class="${lost ? "off" : ""}">${total == null ? "no total to check against" : lost > 0 ? `${lost} lines are in no change: open the whole diff` : lost < 0 ? `the changes hold ${-lost} lines more than the whole diff` : `every line is in a change${wholeDiff ? " ✓" : ""}`}</span></div>`;
-
-  // Every change stays in the page so questions about it stay anchored; one shows.
-  $("stage").innerHTML = groups.map((g, i) => `<div class="slide" data-slide="g:${esc(g.id)}"${sel === `g:${g.id}` ? "" : " hidden"}>${groupCard(g, state, i, groups.length)}</div>`).join("")
-    + outcomes.filter((o) => sel === `o:${o.id}`).map((o) => `<div class="slide">${outcomeCard(o, state)}</div>`).join("");
-
-  const done = groups.filter(approved).length, all = groups.length > 0 && done === groups.length;
-  const asks = jelly.person.asks.filter((a) => !a.answer && !a.unasked).length, waiting = groups.length - done;
-  const C = 2 * Math.PI * 16, part = groups.length ? done / groups.length : 0;
-  const head = state.applied ? "Done" : state.go ? "You said go" : all ? "Everything is approved" : `${waiting} to go${asks ? ` · ${asks} question${asks === 1 ? "" : "s"}` : ""}`;
-  const sub = state.applied ? state.applied.note : state.go ? `${state.next || ""}: the agent is on it` : `Then: ${state.next || ""}`;
-  $("go").innerHTML = `<div class="in"><svg width="42" height="42" viewBox="0 0 42 42" role="img" aria-label="${done} of ${groups.length} approved"><circle class="bg" cx="21" cy="21" r="16"/><circle class="fg" cx="21" cy="21" r="16" transform="rotate(-90 21 21)" stroke-dasharray="${C * part} ${C}"/><text x="21" y="25" text-anchor="middle" font-size="11" font-weight="700" fill="currentColor">${done}/${groups.length}</text></svg>
-    <div class="txt"><b>${esc(head)}</b><span>${esc(sub)}</span></div>${state.applied || state.go ? "" : `<button id="go-btn"${all ? "" : " disabled"}>Go</button>`}</div>`;
-
-  for (const id of opened) { const d = $(id); if (d) d.open = true; }
-  if (kept) { const t = $(kept.id); if (t) { t.value = kept.value; if (kept.focus) t.focus(); } }
-  if ($("whole").open) showWhole(state);
-  wire();
-}
-
-// Curves from each change to the outcome it is for.
-function wire() {
-  const map = $("map").getBoundingClientRect();
-  $("wires").innerHTML = [...document.querySelectorAll("#blocks [data-for]")].flatMap((b) => b.dataset.for.split(" ").filter(Boolean).map((id) => {
-    const o = document.querySelector(`#outs [data-node="${CSS.escape("o:" + id)}"]`);
-    if (!o) return "";
-    const p = o.getBoundingClientRect(), q = b.getBoundingClientRect();
-    const x1 = p.right - map.left, y1 = p.top + p.height / 2 - map.top, x2 = q.left - map.left, y2 = q.top + q.height / 2 - map.top, m = (x1 + x2) / 2;
-    return `<path d="M${x1},${y1} C${m},${y1} ${m},${y2} ${x2},${y2}" stroke="${getComputedStyle(b).getPropertyValue("--c")}"/>`;
-  })).join("");
-}
-new ResizeObserver(wire).observe($("map"));
-
-function showWhole(state) {
-  $("whole-body").innerHTML = wholeDiff ? diffHtml(wholeDiff, "whole")
-    : `<p class="why">The agent did not attach the whole diff. This is every change's diff, one after the other.</p>${diffHtml((state.groups || []).map((g) => g.diff).join("\n"), "whole")}`;
-}
-$("whole").addEventListener("toggle", () => $("whole").open && showWhole(jelly.state));
-
-const fail = (e) => alert(e.message);
-const step = (d) => {
-  const ids = (jelly.state.groups || []).map((g) => `g:${g.id}`), i = ids.indexOf(sel);
-  if (ids.length) { sel = ids[(Math.max(i, 0) + d + ids.length) % ids.length]; composing = null; render(jelly.state); }
-};
-document.addEventListener("click", (e) => {
-  const b = e.target.closest("button, [data-sel]");
-  if (!b) return;
-  if (b.dataset.sel) { sel = b.dataset.sel; composing = null; render(jelly.state); return $("stage").scrollIntoView({ block: "nearest", behavior: "smooth" }); }
-  if (b.dataset.step) return step(+b.dataset.step);
-  if (b.id === "go-btn") return jelly.do("go").catch(fail);
-  const group = b.closest("[data-group]")?.dataset.group;
-  if (!group) return;
-  if (b.dataset.do) {
-    composing = null;
-    // Approving moves on to the next change that still needs them.
-    return jelly.do(b.dataset.do, { group }).then(() => { if (b.dataset.do === "approve") { sel = null; render(jelly.state); } }, fail);
+function big() {
+  const c = [...s.claims, ...(s.unseen || [])].find((c) => c.id === open); if (!c) return shut();
+  const tried = s.stops.filter((x) => c.proof?.[x.id]), now = tried.at(-1), before = tried.filter((x) => !c.proof[x.id].ok).at(-1) || (tried.length > 1 && tried[0]), shown = [before, now].filter((x, i, a) => x && a.indexOf(x) === i);
+  const sig = JSON.stringify([open, c.proof]); if ($("two")?.dataset.sig !== sig) {
+    $("big").innerHTML = `<button id="shut">Back to all tries</button><h2>${esc(c.say)}</h2><p class="how">${esc(c.how || "")}</p><div id="two">${shown.map((st) => { const p = c.proof[st.id]; return `<figure>${show(p, true)}<figcaption><b>${esc(st.when)}</b><span class="${p.ok ? "good" : "bad"}">${p.ok ? "Worked" + (p.why ? ": " + esc(p.why) : "") : "Failed: " + esc(p.why)}</span></figcaption></figure>`; }).join("")}</div>${c.wrong ? `<p class="how">How this could still be wrong: ${esc(c.wrong)}</p>` : ""}<div class="row" id="doubt"></div>`;
+    $("two").dataset.sig = sig; if (!shown.length) $("two").remove();
+    const v = [...document.querySelectorAll("#two video")]; let left = v.length; for (const x of v) x.onended = () => { if (!--left) setTimeout(() => { left = v.length; v.forEach((y) => { y.currentTime = 0; y.play().catch(() => {}); }); }, 700); };
   }
-  if (b.dataset.open) {
-    composing = composing?.group === group && composing.kind === b.dataset.open ? null : { group, kind: b.dataset.open };
-    render(jelly.state);
-    return $(`g-${group}-note`)?.focus();
-  }
-  if (b.dataset.send) {
-    return jelly.do(b.dataset.send === "question" ? "question" : "push_back", { group, note: $(`g-${group}-note`).value }).then(() => { composing = null; render(jelly.state); }, fail);
-  }
-});
-document.addEventListener("input", (e) => { if (e.target.matches(".wipe input")) e.target.parentElement.style.setProperty("--w", e.target.value + "%"); });
-document.addEventListener("keydown", (e) => {
-  if (e.target.matches("textarea, input")) {
-    if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.target.matches(".compose textarea")) { e.preventDefault(); e.target.nextElementSibling.click(); }
-    return;
-  }
-  if (e.key === "ArrowRight") step(1);
-  if (e.key === "ArrowLeft") step(-1);
-});
-
-jelly.onState(render);
-jelly.person.onAsk(() => render(jelly.state));
-// The whole diff is an asset, outside state: `jelly asset review full.diff`.
-fetch("assets/full.diff").then((r) => (r.ok ? r.text() : null), () => null).then((t) => { wholeDiff = t || false; render(jelly.state); });
-</script>
-</body>
-</html>
+  $("doubt").innerHTML = `<span>${c.doubt ? "You asked for:" : "Not convinced?"}</span>` + (c.doubt ? `<button class="on" id="trust">${esc(c.doubt.want)} · take back</button>` : (c.more || ["Show it on one of my own pages", "Show it on a phone"]).map((m) => `<button data-want="${esc(m)}">${esc(m)}</button>`).join(""));
+  if ($("film").hidden) { back = document.activeElement; $("film").hidden = false; for (const e of rest) e.inert = true; $("shut").focus({ preventScroll: true }); }
+}
+let back = null; const rest = [document.querySelector("main"), $("decide")];
+function shut() { open = null; $("film").hidden = true; $("big").innerHTML = ""; for (const e of rest) e.inert = false; back?.focus?.({ preventScroll: true }); }
+document.addEventListener("click", (e) => { const t = e.target.closest("button"); if (!t) return; const d = t.dataset;
+  if (d.gap) document.getElementById("c-" + s.unseen[0].id).scrollIntoView({ block: "center", behavior: calm ? "auto" : "smooth" }); else if (d.stop) { at = d.stop; draw(); } else if (d.film) { open = d.film; big(); } else if (d.want) jelly.do("doubt", { id: open, want: d.want }); else if (t.id === "trust") jelly.do("trust", { id: open });
+  else if (d.decide) jelly.do("decide", { id: d.decide }).then(() => jelly.person.send()).catch(() => {}); else if (t.id === "reopen") jelly.do("reopen"); else if (t.id === "shut") shut(); });
+addEventListener("keydown", (e) => { if (e.key === "Escape" && open && !e.defaultPrevented) { e.preventDefault(); return shut(); } const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (!step || e.target.closest?.("input,textarea,[contenteditable]")) return;
+  if (open) { const all = [...s.claims, ...(s.unseen || [])]; open = all[(all.findIndex((c) => c.id === open) + step + all.length) % all.length].id; big(); } else { const i = s.stops.findIndex((x) => x.id === at) + step; if (s.stops[i]) { at = s.stops[i].id; draw(); } } });
+// A moment by its address, so a frame such as compare can bring this page to it: #<stop id>, #<claim id>.
+const moment = () => { const h = decodeURIComponent(location.hash.slice(1)); if (open) shut(); if (s.stops.some((x) => x.id === h)) { at = h; draw(); } else if ([...s.claims, ...(s.unseen || [])].some((c) => c.id === h)) { open = h; big(); } else { at = last(); draw(); scrollTo(0, 0); } };
+jelly.onState(draw); addEventListener("hashchange", moment); if (location.hash) moment();
+</script></body></html>

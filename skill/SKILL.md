@@ -5,18 +5,29 @@ description: Show things to the person instead of writing walls of text. Use jel
 
 # jelly
 
-A jelly is a small live web page you make in minutes and the person uses while it
-runs: a clickable prototype, a 3D scene, a dashboard fed by a script, a plan, a
-diff, options side by side. Every jelly appears on the person's jelly page at
+A jelly is anything a browser can be, made by you for one person and alive while
+they use it: a place, a machine they can open, a month of their work played back,
+a decision they can live through before they make it, a prototype, a plan. Every jelly appears on the person's jelly page at
 http://127.0.0.1:7878. They click it, answer your questions and comment on any
 part of it, and you hear all of it.
+
+**The page is yours.** What it looks like, how it is laid out, what it is made
+of and what a person can do in it is your call, every time. Nothing in this
+guide is a template to fill in. What is fixed is short:
+
+- They can trust it: real data, real proof, and what you do not know said plainly.
+- They react, they do not author: give them things to pick, press, move or doubt,
+  never an empty field to fill.
+- What they decide goes through a verb or an ask, so you hear it and they can undo it.
+- You looked at it, and used it with `jelly try`, before you said it was ready.
+
+Everything else here is what has worked. Break it when you have something better.
 
 **A prototype looks like their product, not like jelly.** When you show a
 feature, a screen or a flow for the person's project, build it from that
 project's own stylesheets, tokens, components and markup. Read its DESIGN.md or
 component code first. jelly has no component library on purpose; what it gives
-you is frames, such as the `compare` recipe, that hold your screens and make
-them easy to walk through and act on.
+you is a wall, the `compare` recipe, that runs your versions side by side.
 
 When the product is running, start a mock from its real screen:
 
@@ -25,7 +36,7 @@ jelly capture http://localhost:3000/settings --out /tmp/shots --name settings   
 ```
 
 Read the png to see what is there. Change the HTML to show your proposal and
-use it as a preview, an exhibit or a screen in `compare`, so the person judges
+use it as a preview, an exhibit or a version in `compare`, so the person judges
 the change on the screen they know. The page is loaded with no login, and its
 pictures and fonts stay at the product's addresses.
 
@@ -68,7 +79,52 @@ the latest release and writes this skill again. Read it again afterwards, and
 whenever `jelly hear` says your skill is behind: commands and `window.jelly`
 may have changed.
 
-## What a good jelly is
+## Choose the form before the layout
+
+You can draw, model, animate, simulate, compose sound and write shaders, all in
+code, in one page. A page of headings, cards and a chart is the form you fall
+into, not one you chose. Before you write any HTML, ask what would make this
+person see it, and take the strongest form the question deserves:
+
+| They want to know | A form that shows it |
+| --- | --- |
+| Where does it go wrong, or slow? | Play their real history back as a place, so the stoppage is something they watch happen |
+| What if we did it another way? | A model of their real past that first reproduces what happened, then runs again under their rule |
+| How does this work? | One continuous journey into it, driven by a real event, each part found inside the last |
+| What is going on right now? | A habitat they can leave open: each thing alive, what needs them rising to the surface |
+| Which one should I pick? | Each option as something to use or live in for a minute, with the consequence arriving |
+| Is this right? | They predict, then the real code runs and answers |
+| Did you do it, and does it work? | Films of it being used, next to the same try failing on the version before, along the route you really took |
+
+These are not a menu. The best form is usually one that belongs to this subject
+and no other. How to get there:
+
+1. **Dig until the data surprises you.** Read the database, the log, the git
+   history, the code. Keep asking why until you have one true sentence the
+   person does not know. A factory's run log held this: for more than half
+   of the time its work took, nothing in the whole factory was running.
+2. **Find the one picture that is that sentence.** Work that floats and then
+   stops, in December: a river that freezes. The picture carries the truth, or
+   it is decoration. If another subject could wear it, look again.
+3. **Make the whole thing rough, then look at it and be harsh.** Render it, open
+   the png, and say what an art director would throw out: framing, light, what
+   the eye meets first, text over noise. Fix that, and look again. Plan for six
+   rounds. The first is competent; the fourth is where it becomes theirs.
+4. **Let them do something in it** that a picture could not: change a rule,
+   scrub time, open a part, tell you which one they want.
+5. **Say how far to trust it, inside it.** A model shows how well it reproduces
+   what really happened. What you measured and what you assumed look different.
+
+`craft.md`, beside this file, holds techniques for worlds, light, motion and
+sound that hold 60 frames a second. Read it before you build one.
+
+Match the size to the question. One tap, one fact or a quick look stays small:
+make it good and move on. Give something they will come back to, decide by, or
+show to others what it deserves. A world with real data behind it is a quarter
+of an hour to an hour of your work: say so and start, rather than offering a
+lesser page.
+
+## Whatever the form
 
 A jelly is read before it is used. Before you write a view, write one sentence:
 what the person should know or decide after five seconds with it. If you cannot
@@ -78,9 +134,8 @@ write it, you are not ready to draw.
   is the first thing on the page, in words, and the largest. A title names the
   page ("Contributor leaderboard"); a lead says what is true ("Two maintainers
   merge 90% of the pull requests").
-- **Three levels, no more.** The answer. The evidence for it: a few numbers, one
-  chart, one diagram. The detail: tables, logs, the long list, below or folded.
-  At each level one thing is plainly first.
+- **One thing is plainly first**, at every moment. The answer, then the evidence
+  for it, then the detail for who wants it.
 - **What needs the person sits beside the answer.** An ask or a pick goes where
   they read first, never at the end of the page.
 - **Show where a picture is shorter.** A diagram for structure, a chart for a
@@ -398,11 +453,12 @@ its own inbox and its changes are attributed. `--mine` on `hear` or `waiting`
 shows only your jellies; plain `jelly hear` is where you hear the person act on
 a jelly another agent made.
 
-## Recipes
+## Recipes, for routine work
 
-Starting points for jellies that are easy to get wrong, built into `jelly`: a
-view, verbs, an example state and a guide. Read the guide, make the jelly with
-your own state, and change the view and verbs as the job needs.
+Ready pages for jobs that come back every day and should look the same each time.
+They are the floor, not the ceiling: when the question deserves a form of its own,
+do not start from one. Read the guide, make the jelly with your own state, and
+change the view and verbs as the job needs.
 
 ```bash
 jelly recipes                                  # each recipe and when to use it
@@ -411,8 +467,9 @@ jelly make plan --recipe plan --state my.json --about "Plan: …"
 jelly recipes plan --out /tmp/plan             # its files, to edit; then jelly make plan --from /tmp/plan
 ```
 
-- `review`: you changed code and the person must judge it. What they
-  asked for, wired to the changes, before and after, approve or push back.
+- `review`: the person must judge work you did. Your proof as films they can
+  doubt, and how you got there: each version on the way and what broke it.
+  No diff to read.
 - `plan`: work with more than three steps. A live track they can
   reorder, veto or gate while you work.
 - `triage`: ten to a hundred items to agree on. You sort them into
@@ -425,9 +482,9 @@ jelly recipes plan --out /tmp/plan             # its files, to edit; then jelly 
   competing explanations, and they say which they believe.
 - `monitor`: something that runs for minutes or hours. Live charts fed by
   `jelly do`, with pause, stop and limits your loop obeys.
-- `compare`: a prototype, a spike or a few takes on one feature. A frame
-  to switch version, walk each flow step by step, comment and pick one. The
-  screens use the project's own stylesheets and markup, never a jelly look.
+- `compare`: prototypes, takes or designs to choose between. Every version
+  is a page of its own, made any way you like, live on one wall: side by side,
+  large, flipped in place, all at the same moment.
 - `quiz`: several people answer in rounds against a clock while you run it.
   Join by name, vote, reveal, scores; you write later rounds from the answers.
 

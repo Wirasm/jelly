@@ -880,8 +880,11 @@ async fn asset(State(app): State<Shared>, Path((name, file)): Path<(String, Stri
             Err(_) => return StatusCode::NOT_FOUND.into_response(),
         }
     };
+    // A page added as an asset opens as a page, so a view can frame it. Only here:
+    // on the relay it would run on the address every shared jelly has in common.
+    let kind = if file.to_ascii_lowercase().ends_with(".html") { "text/html; charset=utf-8" } else { content_type(&file) };
     match tokio::fs::read(dir.join(&file)).await {
-        Ok(bytes) => ([(header::CONTENT_TYPE, content_type(&file))], bytes).into_response(),
+        Ok(bytes) => ([(header::CONTENT_TYPE, kind)], bytes).into_response(),
         Err(_) => StatusCode::NOT_FOUND.into_response(),
     }
 }
@@ -1189,7 +1192,7 @@ mod tests {
     async fn asset_urls_only_reach_an_existing_jellys_assets() {
         let (home, app) = app();
         create_page(&app, "PAGE", false).await;
-        for (file, bytes) in [("shot.png", &b"png bytes"[..]), ("notes..v2.txt", b"two dots")] {
+        for (file, bytes) in [("shot.png", &b"png bytes"[..]), ("notes..v2.txt", b"two dots"), ("take.html", b"<h1>A</h1>")] {
             let _ = put_asset(State(app.clone()), Path(("test:x".into(), file.into())),
                 Query(AssetQ { by: Some("test".into()) }), Bytes::copy_from_slice(bytes)).await.unwrap();
         }
@@ -1222,7 +1225,7 @@ mod tests {
             assert_eq!(status, 404, "{name}");
             assert!(!String::from_utf8_lossy(&body).contains("SECRET-OUTSIDE"), "{name}");
         }
-        for (file, kind, bytes) in [("shot.png", "image/png", &b"png bytes"[..]), ("notes..v2.txt", "text/plain", b"two dots")] {
+        for (file, kind, bytes) in [("shot.png", "image/png", &b"png bytes"[..]), ("notes..v2.txt", "text/plain", b"two dots"), ("take.html", "text/html", b"<h1>A</h1>")] {
             assert_eq!(fetch(format!("/j/test:x/assets/{file}")).await.unwrap(), (200, kind.to_string(), bytes.to_vec()));
         }
     }

@@ -64,11 +64,11 @@ fn recipes_list_write_and_make_jellies_from_any_directory() {
     assert_eq!(stored, serde_json::json!(assets));
 
     // --state replaces the example state, and the example's assets stay out:
-    // the review recipe's full.diff would show beside the agent's own review.
-    std::fs::write(temp.path().join("s.json"), r#"{"groups":[]}"#).unwrap();
-    ok(jelly(&["make", "mine", "--recipe", "review", "--state", "s.json"]));
+    // the compare recipe's pages are no part of the agent's own comparison.
+    std::fs::write(temp.path().join("s.json"), r#"{"versions":[]}"#).unwrap();
+    ok(jelly(&["make", "mine", "--recipe", "compare", "--state", "s.json"]));
     let state: Value = ureq::get(&format!("{url}/api/jellies/p:mine/state")).call().unwrap().into_json().unwrap();
-    assert_eq!(state, serde_json::json!({"groups": []}));
+    assert_eq!(state, serde_json::json!({"versions": []}));
     let stored: Value = ureq::get(&format!("{url}/api/jellies/p:mine/assets")).call().unwrap().into_json().unwrap();
     assert_eq!(stored, serde_json::json!([]));
 
