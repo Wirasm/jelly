@@ -5,7 +5,7 @@
 // step's part, with `anchor.walk` naming the ask and the step.
 //
 // The runtime calls this with the parts of itself it needs (see `walk` there).
-(({ ui, isOurs, compose, may, closePop, popped, redraw }) => {
+(({ app, onRoute, ui, isOurs, compose, may, closePop, popped, redraw }) => {
   // Only voices on this machine: another would send the words to a server.
   const synth = window.speechSynthesis;
   const voice = () => {
@@ -33,7 +33,7 @@
     card.setAttribute("aria-label", ask.title);
     card.innerHTML = `<div class="jf-walk-say" aria-live="polite"></div><div class="jf-row"><span class="jf-walk-at"></span>
       ${may.act ? '<button data-go="say">Say something</button>' : ""}<button data-go="back">Back</button><button class="jf-send" data-go="next"></button><button data-go="end" aria-label="Close the walkthrough">✕</button></div>`;
-    card.onclick = (e) => { const go = e.target.closest("[data-go]")?.dataset.go; if (go) ({ say, back: () => step(-1), next: () => step(1), end })[go](); };
+    card.onclick = (e) => { const go = e.composedPath()[0].closest("[data-go]")?.dataset.go; if (go) ({ say, back: () => step(-1), next: () => step(1), end })[go](); };
     ui().append(light, card);
     now = { ask, i: left.get(ask.id) || 0, aloud, card, light };
     show();
@@ -81,6 +81,8 @@
   /** Lights the step's part and sets the card below it, or above, or over the bottom of the page. */
   function place() {
     if (!now) return;
+    // The app went to another page.
+    if (!onRoute(now.ask)) return end();
     const { card, light } = now, el = partOf(now.ask.steps[now.i]);
     const r = el?.getBoundingClientRect(), h = card.offsetHeight, w = card.offsetWidth, W = document.documentElement.clientWidth;
     light.hidden = !r;
@@ -110,6 +112,8 @@
   addEventListener("resize", place);
   addEventListener("keydown", (e) => {
     const field = e.composedPath()[0];
+    // In an app, keys are the app's unless the card has the focus.
+    if (app && !isOurs(e.target)) return;
     if (!now || now.card.hidden || popped() || field.isContentEditable || field.matches?.("input, textarea, select") || e.metaKey || e.ctrlKey || e.altKey) return;
     const go = { // Not past the end: Done answers the ask, so it is pressed on purpose.
       ArrowRight: () => now.i + 1 < now.ask.steps.length && step(1), ArrowLeft: () => step(-1), Escape: end }[e.key];

@@ -16,17 +16,22 @@
 // browser and in `jelly look`. The view's source is untouched: the agent takes a
 // change into the view and resolves it, and it stops being played.
 //
+// On a wrapped app `app` (assets/wrap.js) makes the changes, with nothing but
+// text and styles, and every one is taken back and shown again when the app or
+// the list of changes has moved on.
+//
 // The runtime calls this with the parts of itself it needs (see `hands` there).
-(({ ui, isOurs, selectorFor, comments, openPop, closePop, popped, setMode, reload, touches, may, redraw, fail }) => {
+(({ app, ui, isOurs, selectorFor, comments, openPop, closePop, popped, setMode, reload, touches, may, redraw, fail }) => {
   const words = (s) => String(s ?? "").trim().replace(/\s+/g, " ");
   // An element's text without its spacing: the same at every width and in every
   // browser, so it tells whether a selector still finds the part it was made for.
   const print = (el) => el.textContent.replace(/\s+/g, "").slice(0, 80);
-  const original = new WeakMap(); // a rewritten element -> its print as the view wrote it
+  let original = new WeakMap(); // a rewritten element -> its print as the view wrote it
   const was = (el) => original.get(el) ?? print(el);
   const quote = (el) => words(el.innerText || el.textContent).slice(0, 80);
   const name = (el) => { const q = quote(el); return q ? `"${q}"` : selectorFor(el); };
-  const anchorFor = (el) => ({ selector: selectorFor(el), quote: quote(el) });
+  /** The anchor of `el`; in an app, also its page, its source and what finds it again when a list moved. */
+  const anchorFor = (el) => ({ selector: selectorFor(el), quote: quote(el), ...(app && { path: app.here(), source: app.source(el), ...mark(el) }) });
   const byId = (selector) => /^#[^\s>]+$/.test(selector);
   // What the part around it says, for one of several that say the same: which
   // row's "Delete" this is, or which icon.
@@ -94,10 +99,12 @@
   /** Sets it as text, never as HTML. */
   function setText(el, text) {
     if (!original.has(el)) original.set(el, print(el));
-    if (keepsLines(el) || el.namespaceURI === SVG) el.textContent = text;
+    if (app) app.text(el, text);
+    else if (keepsLines(el) || el.namespaceURI === SVG) el.textContent = text;
     else el.replaceChildren(...text.split("\n").flatMap((t, i) => (i ? [document.createElement("br"), t] : [t])));
   }
   function setSize(el, w, h) {
+    if (app) return app.style(el, { ...(getComputedStyle(el).display === "inline" && { display: "inline-block" }), "box-sizing": "border-box", flex: "none", width: `${w}px`, height: `${h}px` });
     if (getComputedStyle(el).display === "inline") el.style.setProperty("display", "inline-block", "important");
     for (const [k, v] of [["box-sizing", "border-box"], ["flex", "none"], ["width", `${w}px`], ["height", `${h}px`]]) el.style.setProperty(k, v, "important");
   }
@@ -115,6 +122,7 @@
     move(el, h) {
       const target = find(h.target.selector, h.target);
       if (!target || el.contains(target)) return null;
+      if (app) return app.beside(target, h.side) === el ? false : app.move(el, target, h.side) || "words";
       if ((h.side === "after" ? target.nextElementSibling : target.previousElementSibling) === el) return false;
       if (h.side === "after") target.after(el); else target.before(el);
       return true;
@@ -125,7 +133,7 @@
       setSize(el, w, t);
       return true;
     },
-    remove(el) { el.style.setProperty("display", "none", "important"); return true; },
+    remove(el) { if (app) app.style(el, { display: "none" }); else el.style.setProperty("display", "none", "important"); return true; },
     draw: () => false,
   };
   // Whether a change made on an element the view kept is still there: a view may set a text or a style again.
@@ -139,6 +147,7 @@
   function play() {
     if (!touches || busyWith || saving) return;
     const now = open();
+    if (app) return playInApp(now);
     for (const [id, p] of played) {
       if (now.some((c) => c.id === id)) { p.seen = true; continue; }
       // Just saved here, and not yet in the list this page has.
@@ -153,6 +162,20 @@
       if (!popped() && !tool) { stale = false; reload(); }
       return;
     }
+    playAll(now);
+  }
+  function playInApp(now) {
+    if (popped() && composing) return drawStrokes(now.filter(read)); // nothing moves under someone who points
+    const key = JSON.stringify(now.map((c) => c.id));
+    if (!app.holds(key, [...played.values()])) app.replay(key, () => {
+      played.clear();
+      original = new WeakMap();
+      playAll(now);
+      for (const p of played.values()) p.print = print(p.el);
+    });
+    else drawStrokes(now.filter(read));
+  }
+  function playAll(now) {
     const ready = [];
     for (const c of now) {
       const h = read(c);
@@ -165,7 +188,7 @@
       // Found in turn, after the changes before it: a path is one on the page as it was then.
       // A text already as written is found by its new words.
       r.el = p?.el || find(c.anchor.selector, h) || (h.do === "write" ? find(c.anchor.selector, { was: h.to.replace(/\s+/g, "").slice(0, 80) }) : null);
-      if (!r.el) { played.delete(c.id); continue; }
+      if (!r.el || app && !app.ready(r.el)) { played.delete(c.id); continue; }
       const same = ready.filter((o) => o !== r && o.h.do === h.do && (o.el || o.p?.el || find(o.c.anchor.selector, o.h)) === r.el);
       // Of several rewrites or sizes of one part, the newest is the one that shows.
       const newer = ["write", "size"].includes(h.do) && same.some((o) => ready.indexOf(o) > i);
@@ -174,7 +197,7 @@
       try { changed = PLAY[h.do](r.el, h, same.map((o) => o.h)); } catch (e) { console.warn(`jelly: ${c.id} does not play: ${e.message}`); }
       if (changed === null) { played.delete(c.id); continue; }
       if (changed) touched.add(r.el);
-      played.set(c.id, { el: r.el, kind: h.do, over: changed || r.over, seen: true });
+      played.set(c.id, { el: r.el, kind: h.do, over: changed || r.over, words: changed === "words", seen: true });
     }
     drawStrokes(ready.map((r) => r.c));
   }
@@ -204,7 +227,7 @@
     const p = played.get(c.id), id = read(c) && byId(c.anchor.selector);
     // A removed part the view no longer has is a change taken in.
     const gone = c.anchor.hand.do === "remove" && id && !document.querySelector(c.anchor.selector);
-    return { id: c.id, shown: p ? (p.over ? "over" : "in") : gone ? "in" : "lost" };
+    return { id: c.id, shown: p ? (p.words ? "words" : p.over ? "over" : "in") : gone ? "in" : "lost" };
   });
   /** The element a change's pin sits at: the part, or what is beside a removed one.
    *  Null while the part is not on screen (another tab), undefined when the change fits nothing. */
@@ -214,6 +237,14 @@
     if (p && p.kind !== "remove") return el.getClientRects().length ? el : null;
     while (el && !el.getClientRects().length) el = [el.nextElementSibling, el.previousElementSibling].find((s) => s?.getClientRects().length) || el.parentElement;
     return el;
+  }
+
+  /** The part a comment is about: the one with its words, or whatever its selector finds. */
+  function partOf(c) {
+    const { selector, was, near } = c.anchor;
+    if (!isText(selector)) return null;
+    const found = isText(was) ? find(selector, { was, near }) : null;
+    try { return found || document.querySelector(selector); } catch { return null; }
   }
 
   // ---- making one -------------------------------------------------------------
@@ -238,7 +269,7 @@
 
   function rewrite(el, x, y) {
     const anchor = anchorFor(el), at = mark(el), from = textOf(el), kept = [...el.childNodes];
-    const back = () => el.replaceChildren(...kept);
+    const back = () => (app ? app.lift() : el.replaceChildren(...kept));
     busyWith = el;
     const p = openPop(x, y, `<div class="jf-on">New text</div><textarea aria-label="New text"></textarea>
       <div class="jf-row"><button class="jf-cancel">Cancel</button><button class="jf-send">Keep</button></div>`, () => done(false));
@@ -265,7 +296,7 @@
   }
 
   /** Puts `el`'s style attribute back as it is now. */
-  const styleBack = (el) => { const style = el.getAttribute("style"); return () => (style === null ? el.removeAttribute("style") : el.setAttribute("style", style)); };
+  const styleBack = (el) => { if (app) return () => app.lift(); const style = el.getAttribute("style"); return () => (style === null ? el.removeAttribute("style") : el.setAttribute("style", style)); };
   function remove(el) {
     const anchor = anchorFor(el), at = mark(el), back = styleBack(el);
     closePop();
@@ -354,22 +385,32 @@
       click: (e) => { stop(e); if (!dragged) { aim(e); finish(true); } },
     }, (yes) => {
       line.remove();
-      el.classList.remove("jf-lift");
+      if (app) app.outline(null); else el.classList.remove("jf-lift");
       if (!yes || !drop) return;
       const { target, side } = drop;
+      // Where it is already.
+      if ((app ? app.beside(target, side) : side === "after" ? target.nextElementSibling : target.previousElementSibling) === el) return;
       const to = { ...anchorFor(target), ...mark(target) }, words = `Moved it ${side} ${name(target)} (${to.selector})`;
-      if (side === "after") target.after(el); else target.before(el);
-      keep(el, anchor, { do: "move", ...at, target: to, side }, words, () => home.insertBefore(el, next?.parentNode === home ? next : null));
+      if (app) { if (!app.move(el, target, side)) note("Your agent hears where it goes. This page cannot show it there yet."); }
+      else if (side === "after") target.after(el); else target.before(el);
+      keep(el, anchor, { do: "move", ...at, target: to, side }, words, () => (app ? app.lift() : home.insertBefore(el, next?.parentNode === home ? next : null)));
     });
     busyWith = el;
-    el.classList.add("jf-lift");
+    if (app) app.outline(el); else el.classList.add("jf-lift");
     ui().appendChild(line);
     line.hidden = true;
   }
-  // The click a browser sends after a drag is not a click.
+  function note(text) {
+    const said = Object.assign(document.createElement("div"), { className: "jf-tool", textContent: text });
+    ui().appendChild(said);
+    setTimeout(() => said.remove(), 5000);
+  }
+  // The click a browser sends after a drag is not a click, and not a comment.
+  let dropped = false;
   function swallow() {
+    dropped = true;
     addEventListener("click", stop, { capture: true, once: true });
-    setTimeout(() => removeEventListener("click", stop, true), 50);
+    setTimeout(() => { dropped = false; removeEventListener("click", stop, true); }, 50);
   }
 
   function resize(el) {
@@ -562,5 +603,5 @@
     composing.point(e.target);
   }, true);
 
-  return { play, report, placeOf, compose, pointing: () => !!composing, busy: () => !!tool };
+  return { play, report, print, placeOf, partOf, compose, pointing: () => !!composing, busy: () => !!tool || dropped };
 })

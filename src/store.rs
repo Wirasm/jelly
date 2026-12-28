@@ -88,6 +88,36 @@ pub struct Jelly {
     /// button shows it; `send` sets it back to zero.
     #[serde(default)]
     pub unsent: u32,
+    /// Set when the jelly is the person's running app (`jelly wrap`). Its view is
+    /// then the app, and `view`, `verbs` and `state` are empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrap: Option<Wrap>,
+}
+
+/// A running app with jelly on top of it (`server/wrap.rs`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Wrap {
+    /// The app's own origin, such as `http://localhost:5173`.
+    pub url: String,
+    /// The port on this machine where jelly serves the app.
+    pub port: u16,
+}
+
+impl Wrap {
+    /// Where a person opens it. A cookie belongs to a host name, whatever the
+    /// port, so the app's own loopback name keeps them logged in.
+    pub fn address(&self) -> String {
+        let host = if self.url.starts_with("http://127.") { "127.0.0.1" } else { "localhost" };
+        format!("http://{host}:{}", self.port)
+    }
+}
+
+/// Whether `path` is a path in an app and nothing else: not another site's
+/// address, nor jelly's own part of a wrap.
+pub fn valid_path(path: &str) -> Result<(), Error> {
+    let ok = path.starts_with('/') && !path.starts_with("//") && !path.contains('\\') && path.len() <= 2000
+        && !path.chars().any(|c| c.is_control() || c.is_whitespace()) && !(path.starts_with("/__jelly"));
+    if ok { Ok(()) } else { Err(Error::Invalid(format!("{path:?} is not a path in the app; give one such as /pricing"))) }
 }
 
 /// One ask for the person's attention. It wants an option or words, or, when
@@ -128,19 +158,22 @@ pub struct Ask {
 
 /// Where a comment points, in words: its element's selector, or "the whole
 /// jelly" for one with no selector, which the person asks from the jelly
-/// page's header about the jelly as a whole.
-pub fn comment_place(anchor: &Value) -> &str {
-    anchor["selector"].as_str().unwrap_or("the whole jelly")
+/// page's header about the jelly as a whole. On a wrap, after the route.
+pub fn comment_place(anchor: &Value) -> String {
+    let part = anchor["selector"].as_str().unwrap_or("the whole jelly");
+    anchor["path"].as_str().map_or(part.to_string(), |path| format!("{path} {part}"))
 }
 
 /// What else a comment's anchor says, for agents: the other parts the person
 /// pointed at while they wrote or spoke (`[2]` in the text is the second), the
-/// change they made by hand, and the walkthrough step they stopped at.
+/// change they made by hand, and the walkthrough step they stopped at. On a
+/// wrap, also where in the app's source a part comes from.
 pub fn comment_detail(anchor: &Value) -> String {
     let text = |v: &Value| v.as_str().unwrap_or("").to_string();
-    let mut out = String::new();
+    let source = |v: &Value| v["source"].as_str().map(|s| format!(" · source {s}")).unwrap_or_default();
+    let mut out = source(anchor);
     for (i, p) in anchor["points"].as_array().into_iter().flatten().enumerate() {
-        out += &format!(" · [{}] is {} {:?}", i + 2, text(&p["selector"]), text(&p["quote"]));
+        out += &format!(" · [{}] is {} {:?}{}", i + 2, text(&p["selector"]), text(&p["quote"]), source(p));
     }
     if let Some(kind) = anchor["hand"]["do"].as_str() {
         let to = &anchor["hand"]["target"]["selector"];
@@ -187,7 +220,8 @@ impl Ask {
         let opts = if !self.steps.is_empty() { format!("walk, {} step{}", self.steps.len(), if self.steps.len() == 1 { "" } else { "s" }) } else if self.seen { "seen".into() } else {
             self.options.iter().map(|o| format!("{}{}", o.id, if self.recommend.as_deref() == Some(o.id.as_str()) { "★" } else { "" })).collect::<Vec<_>>().join("/")
         };
-        format!("{} ask {:?}{}{}", self.id, self.title, if opts.is_empty() { String::new() } else { format!(" [{opts}]") }, self.anchor["selector"].as_str().map(|s| format!(" at {s}")).unwrap_or_default())
+        format!("{} ask {:?}{}{}", self.id, self.title, if opts.is_empty() { String::new() } else { format!(" [{opts}]") },
+            [("path", "on"), ("selector", "at")].map(|(k, word)| self.anchor[k].as_str().map(|s| format!(" {word} {s}")).unwrap_or_default()).concat())
     }
 }
 
@@ -490,6 +524,8 @@ pub enum EventKind {
     /// The person hands the turn back: "I am done here for now, go on".
     Send,
     Set,
+    /// The jelly wraps a running app, or another one than before.
+    Wrap,
     /// A shared jelly's PIN locked after too many wrong tries (by `relay`).
     Lock,
     /// A shared jelly caught up from its relay without hearing some changes one
@@ -560,7 +596,13 @@ impl Event {
         }
     }
 
+    /// What a person wrote may have lines of its own. They are set in, so none
+    /// of them reads as a line about something else that happened.
     fn describe_times(&self, times: usize) -> String {
+        self.told(times).replace('\n', "\n    ")
+    }
+
+    fn told(&self, times: usize) -> String {
         let a = self.args.clone().unwrap_or(Value::Null);
         let s = |v: &Value| v.as_str().unwrap_or("").to_string();
         let clip = |t: String| if t.chars().count() > 200 { format!("{}…", t.chars().take(200).collect::<String>()) } else { t };
@@ -576,7 +618,7 @@ impl Event {
                 let seen = if pick.is_empty() && text.is_empty() { " → seen" } else { "" };
                 format!("answered {} {:?}{pick}{seen}{text}", s(&a["id"]), s(&a["title"]))
             }
-            EventKind::Comment if a["anchor"]["selector"].is_string() => format!("commented {} on {} {:?}: {}{}", s(&a["id"]), s(&a["anchor"]["selector"]), s(&a["anchor"]["quote"]), clip(s(&a["text"])), comment_detail(&a["anchor"])),
+            EventKind::Comment if a["anchor"]["selector"].is_string() => format!("commented {} on {} {:?}: {}{}", s(&a["id"]), comment_place(&a["anchor"]), s(&a["anchor"]["quote"]), clip(s(&a["text"])), comment_detail(&a["anchor"])),
             EventKind::Comment => format!("commented on the whole jelly, not one part: {}", clip(s(&a["text"]))),
             EventKind::Reply if a["edited"] == Value::Bool(true) => format!("changed their reply on comment {}: {}", s(&a["id"]), clip(s(&a["text"]))),
             EventKind::Unreply => format!("took back their reply on comment {}: {}", s(&a["id"]), clip(s(&a["text"]))),
@@ -593,6 +635,7 @@ impl Event {
             EventKind::Keep => if a == Value::Bool(true) { "kept it".into() } else { "stopped keeping it".into() },
             EventKind::Asset => format!("{} {}", if a["removed"] == Value::Bool(true) { "removed" } else { "added" }, s(&a["file"])),
             EventKind::Make => "made it".into(),
+            EventKind::Wrap => format!("wrapped {}", s(&a["url"])),
             EventKind::Shape => "shaped it".into(),
             EventKind::Remove => "removed it".into(),
             EventKind::Archive => "archived it".into(),
@@ -783,28 +826,36 @@ impl Store {
         }
         verbs::check(&verbs_src).map_err(Error::Invalid)?;
         let kept = self.jellies.get(name).is_some_and(|e| e.jelly.kept);
-        let jelly = Jelly {
-            name: name.into(),
-            view,
-            verbs: verbs_src,
-            state,
-            version: 1,
-            view_rev: 1,
-            kept,
-            made_by: by.into(),
-            shaped_by: None,
-            updated_ms: now_ms(),
-            created_ms: now_ms(),
-            about: about.trim().into(),
-            archived: false,
-            comments: Vec::new(),
-            asks: Vec::new(),
-            working: None,
-            notes: Vec::new(),
-            unsent: 0,
-        };
+        let jelly = Jelly { view, verbs: verbs_src, state, kept, ..Jelly::new(name, about, by) };
         let previous_entry = self.jellies.insert(name.into(), Entry { jelly, steps: Vec::new(), history_from: 1 });
         self.commit(name, EventKind::Make, by, None, None, vec![String::new()], previous_entry)
+    }
+
+    /// Makes `name` the running app that `wrap` says, or gives a wrap another
+    /// one. Never a jelly that has a view: that one would be lost.
+    pub fn wrap(&mut self, name: &str, wrap: Wrap, about: &str, by: &str) -> Result<Event, Error> {
+        valid_name(name)?;
+        let args = serde_json::to_value(&wrap).expect("serializes");
+        let previous_entry = self.jellies.get(name).cloned();
+        match self.jellies.get_mut(name) {
+            Some(e) if e.jelly.wrap.is_none() => return Err(Error::Invalid(format!("{name} is a jelly with a view of its own; give the wrap another name"))),
+            Some(e) => e.jelly.wrap = Some(wrap),
+            None => {
+                let jelly = Jelly { wrap: Some(wrap), ..Jelly::new(name, about, by) };
+                self.jellies.insert(name.into(), Entry { jelly, steps: Vec::new(), history_from: 1 });
+            }
+        }
+        self.commit(name, EventKind::Wrap, by, None, Some(args), Vec::new(), previous_entry)
+    }
+
+    /// The jelly whose app is served on this port.
+    pub fn wrapped_at(&self, port: u16) -> Option<&Jelly> {
+        self.list().find(|j| j.wrap.as_ref().is_some_and(|w| w.port == port))
+    }
+
+    /// Where the login that renders use on a wrap is kept (`server/visit.rs`).
+    pub fn login_path(&self, name: &str) -> PathBuf {
+        login_path(&self.dir, name)
     }
 
     pub fn do_verb(&mut self, name: &str, verb: &str, args: Value, by: &str) -> Result<Event, Error> {
@@ -1017,6 +1068,7 @@ impl Store {
         if self.asset_dir(name).exists() {
             let _ = fs::rename(self.asset_dir(name), self.asset_dir(&id));
         }
+        let _ = fs::rename(self.login_path(name), self.login_path(&id));
         Ok(ev)
     }
 
@@ -1350,6 +1402,7 @@ impl Store {
         self.jellies.remove(name);
         let _ = fs::remove_file(self.path(name));
         let _ = fs::remove_dir_all(self.asset_dir(name));
+        let _ = fs::remove_file(self.login_path(name));
         Ok(ev)
     }
 
@@ -1877,6 +1930,11 @@ fn set_at(root: &mut Value, pointer: &str, value: Option<Value>) -> Result<(), S
     Ok(())
 }
 
+/// Beside the assets, which are served: nothing serves a login.
+pub fn login_path(home: &Path, name: &str) -> PathBuf {
+    home.join("logins").join(format!("{}.json", crate::disk::name(name)))
+}
+
 /// Builds an ask from an agent's spec, checking it. `Store::put_ask`, or the
 /// relay of a shared jelly, numbers it.
 pub fn ask_item(spec: &Value, by: &str) -> Result<Ask, Error> {
@@ -1972,6 +2030,31 @@ pub(crate) fn valid_file(file: &str) -> Result<(), Error> {
 }
 
 impl Jelly {
+    /// An empty one, which its caller fills in.
+    fn new(name: &str, about: &str, by: &str) -> Jelly {
+        Jelly {
+            name: name.into(),
+            view: String::new(),
+            verbs: "const verbs = {};".into(),
+            state: serde_json::json!({}),
+            version: 1,
+            view_rev: 1,
+            kept: false,
+            made_by: by.into(),
+            shaped_by: None,
+            updated_ms: now_ms(),
+            created_ms: now_ms(),
+            about: about.trim().into(),
+            archived: false,
+            comments: Vec::new(),
+            asks: Vec::new(),
+            working: None,
+            notes: Vec::new(),
+            unsent: 0,
+            wrap: None,
+        }
+    }
+
     /// The project part of `project:name`, or "".
     pub fn project(&self) -> &str {
         self.name.split_once(':').map_or("", |(p, _)| p)
@@ -1979,9 +2062,10 @@ impl Jelly {
 
     /// When `Store::sweep` archives this jelly, given how long one may stay
     /// quiet: `idle_ms` after its last change. None while it is kept, already
-    /// archived, or still waits on someone (an open ask or an open comment).
+    /// archived, or still waits on someone (an open ask or an open comment). A
+    /// wrap ends with `jelly rm`: someone using the app leaves no change here.
     pub fn archives_ms(&self, idle_ms: u64) -> Option<u64> {
-        let stays = self.kept || self.archived || self.name == PAGE
+        let stays = self.kept || self.archived || self.name == PAGE || self.wrap.is_some()
             || self.comments.iter().any(|c| !c.resolved) || self.asks.iter().any(|a| a.is_open());
         (!stays).then(|| self.updated_ms.saturating_add(idle_ms))
     }

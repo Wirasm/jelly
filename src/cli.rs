@@ -162,6 +162,33 @@ pub enum Cmd {
     Keep { name: String },
     /// Stop keeping a jelly.
     Unkeep { name: String },
+    /// Put jelly on top of the person's own running app, so they can comment on
+    /// the real thing, change it by hand and answer you there:
+    /// `jelly wrap app http://localhost:5173`.
+    ///
+    /// jelly serves the app at an address of its own, printed here, on every
+    /// route, logged in as the person is. Hot reload works through it. Run it
+    /// again to point NAME at another address, `jelly rm NAME` to end it. It is
+    /// there again after a restart, at the same address.
+    ///
+    /// The app is not a view: you change its source, not `jelly shape`. What the
+    /// person does arrives in `jelly hear` with the route, the selector, the
+    /// words and, where the framework gives it, the source file. What they
+    /// changed by hand shows on their page until you made it in the source and
+    /// resolve it (`jelly reply NAME c3 "Done" --resolve`).
+    ///
+    /// `look`, `ask` and `film` take `--on PATH` for a route. Their browsers have a
+    /// login of their own, never the person's: log in once with `jelly film NAME
+    /// --on /login --type … --click … --shows …`, and it is kept. The app's own
+    /// scripts can read and write this jelly, as the person, and no other: wrap
+    /// only an app you trust to speak for them.
+    Wrap {
+        name: String,
+        /// The app's address, http, as its dev server prints it.
+        // Not `url`: that is the daemon's address, for every command.
+        #[arg(value_name = "URL")]
+        app: String,
+    },
     /// Remove a jelly, its history and its feed.
     Rm { name: String },
     /// Stream events as JSON lines, for one jelly or all.
@@ -223,6 +250,10 @@ pub enum Cmd {
         /// The element it is about, as a CSS selector.
         #[arg(long)]
         at: Option<String>,
+        /// On a wrapped app: the page, as a path such as /pricing. Without it the
+        /// ask shows on every page.
+        #[arg(long, value_name = "PATH")]
+        on: Option<String>,
         /// More to read before answering, shown under the question.
         #[arg(long, default_value = "")]
         context: String,
@@ -274,6 +305,9 @@ pub enum Cmd {
         /// full size, wherever it is on the page.
         #[arg(long, value_name = "SELECTOR", conflicts_with_all = ["text", "poster", "compare"])]
         at: Option<String>,
+        /// On a wrapped app: the page, as a path such as /pricing. Default: /.
+        #[arg(long, value_name = "PATH")]
+        on: Option<String>,
         /// Print only what needs fixing: errors the page threw and `!` warnings.
         #[arg(long, conflicts_with = "json")]
         problems: bool,
@@ -459,6 +493,11 @@ pub enum Cmd {
     /// works, a reload included; the person's jelly never changes. At an address
     /// everything is real: what the steps save there stays saved.
     ///
+    /// A wrapped app has no copy: the film is of the running app, without jelly on
+    /// it, and what the steps save there stays saved. It has the login earlier
+    /// films of the app left, never the person's; `--on /login` with the steps to
+    /// log in makes one, which `jelly look` has too.
+    ///
     /// Exit 0: every step was done and every check holds. Exit 3: filmed, and it
     /// failed; the first line says at which step or check, and the film shows it.
     /// Exit 1: no film. --json prints {ok, why, film, path, seconds, dialogs,
@@ -471,6 +510,9 @@ pub enum Cmd {
         /// A jelly's name, or an http or https address.
         #[arg(value_name = "PAGE")]
         page: String,
+        /// On a wrapped app: the page, as a path such as /pricing. Default: /.
+        #[arg(long, value_name = "PATH")]
+        on: Option<String>,
         /// Click a part: `--click "#add"`. Repeatable, like every step.
         #[arg(long, value_name = "SELECTOR")]
         click: Vec<String>,

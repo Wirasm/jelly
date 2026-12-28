@@ -132,6 +132,7 @@ jelly look plan                            # desktop and phone: outline, problem
 jelly look plan --at "#chart"              # a close look at one part, at full size
 jelly capture http://localhost:3000 --out /tmp/shots   # the running product's page as a png and one HTML file, to build a mock from
 jelly try plan --click "#add" --type "#title=Tea" --click "#save"     # use it; nothing is saved
+jelly wrap app http://localhost:5173   # your running app with jelly on it: people comment on the real thing and change it by hand
 jelly film plan --click "#add" --reload --shows "#items=Tea" --out /tmp/films   # a video of it being used, ending in a check: proof for a review
 jelly show plan                           # when they ask to see it: opens it full size on their screen
 jelly ask plan "Which layout?" --option dense="Dense" --option roomy="Roomy" \
