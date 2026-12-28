@@ -74,3 +74,30 @@ fn try_reports_dialogs_and_goes_on() {
     assert!(tried.contains(r#"dialog   confirm "Clear all?", answered OK"#), "{tried}");
     assert!(tried.contains(r#"text "cleared""#), "the step after the alert ran: {tried}");
 }
+
+/// A page whose buttons answer a question can be tried like any other: the answer
+/// shows, and the person's question stays open. A page without verbs needs no file of them.
+#[test]
+fn try_answers_a_question_and_leaves_it_open() {
+    let home = tempfile::tempdir().unwrap();
+    let daemon = Daemon::start_in(home.path());
+    let url = daemon.url.clone();
+    let view = home.path().join("v.html");
+    std::fs::write(&view, r#"<div data-ask="a1"><button id="yes">Yes</button></div><p id="said"></p>
+        <script>
+        yes.onclick = async () => { await jelly.person.answer("a1", { option: "y", text: "soon" }); jelly.person.send(); };
+        jelly.person.onAsk(() => { said.textContent = jelly.person.asks[0]?.answer?.option === "y" ? "you said yes" : "open"; });
+        </script>"#).unwrap();
+    let jelly = |args: &[&str]| {
+        let out = common::jelly().args(["--url", &url, "--project", "t"]).args(args).output().unwrap();
+        (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    };
+    let (made, said) = jelly(&["make", "x", "--view", view.to_str().unwrap()]);
+    assert!(made, "{said}");
+    jelly(&["ask", "x", "Ship it?", "--option", "y=Yes", "--option", "n=No", "--recommend", "y", "--why", "It is ready"]);
+    let (_, tried) = jelly(&["try", "x", "--click", "#yes"]);
+    assert!(tried.contains(r#"answer   a1 "Ship it?" → y · "soon""#) && tried.contains("send     "), "{tried}");
+    assert!(tried.contains("you said yes") && !tried.contains("error "), "{tried}");
+    let after: Value = ureq::get(&format!("{url}/api/jellies/t:x")).call().unwrap().into_json().unwrap();
+    assert!(after["asks"][0]["answer"].is_null(), "{after}");
+}

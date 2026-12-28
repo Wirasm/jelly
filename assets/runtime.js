@@ -211,6 +211,7 @@
 
   async function post(op, body) {
     // Nobody is at an agent render, so nothing it does may be recorded as the person.
+    if (trial && (op === "answer" || op === "send")) return trialSaid(op, body);
     if (agentMode) throw new Error("jelly look only looks; this change was not made");
     if (share) return viaShare(op, body);
     const r = await fetch(`${api}/${op === "answer" ? `asks/${enc(body.id)}/answer` : op}`, {
@@ -1303,10 +1304,21 @@
 
   // ---- jelly try: do the steps, then report what the page shows ----
   let trialCalls = 0;
-  async function trialCall(verb, args) {
+  const trialCall = (verb, args) => trialPost("do", { verb, args });
+  // An answer shows in the page as it would for the person. The jelly keeps its open question.
+  async function trialSaid(op, body) {
+    const said = await trialPost(op, body);
+    if (op === "answer") {
+      asks = asks.map((a) => (a.id === body.id ? { ...a, answer: said } : a));
+      askSubs.forEach((fn) => fn());
+      drawMarkers();
+    }
+    return said;
+  }
+  async function trialPost(op, body) {
     trialCalls++;
     try {
-      const r = await fetch(`/api/tries/${trial.token}/do`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ verb, args, by: me() }) });
+      const r = await fetch(`/api/tries/${trial.token}/${op}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...body, by: me() }) });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || r.statusText);
       return j;

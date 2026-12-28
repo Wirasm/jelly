@@ -388,6 +388,8 @@ fn router(app: Shared) -> Router {
         .route("/api/jellies/{name}/try", post(try_steps))
         .route("/api/tries/{token}", post(put_trial_result))
         .route("/api/tries/{token}/do", post(trial_call))
+        .route("/api/tries/{token}/answer", post(trial_answer))
+        .route("/api/tries/{token}/send", post(trial_send))
         .route("/api/projects", get(projects).post(make_project))
         .route("/api/projects/{project}", axum::routing::delete(remove_project))
         .route("/api/projects/{project}/move", post(move_project))

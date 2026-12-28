@@ -22,7 +22,7 @@
     return el;
   };
   // What a person reads in a part: its text, and what is typed in it.
-  const reads = (el) => words([el.value ?? el.innerText ?? el.textContent, ...all(el, "*").filter((e) => e.shadowRoot).flatMap((h) => [...h.shadowRoot.children].map((e) => e.innerText || ""))].join(" "));
+  const reads = (el) => words([(el.matches("input, textarea, select") ? el.value : null) ?? el.innerText ?? el.textContent, ...all(el, "*").filter((e) => e.shadowRoot).flatMap((h) => [...h.shadowRoot.children].map((e) => e.innerText || ""))].join(" "));
   const inside = (x, y) => x >= 0 && y >= 0 && x < innerWidth && y < innerHeight;
 
   const ops = {

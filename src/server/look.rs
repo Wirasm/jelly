@@ -1147,7 +1147,8 @@ pub(super) struct Trial {
     pub(super) result: Option<TrialResult>,
 }
 
-/// One verb call the page made under `jelly try`.
+/// One thing the page did under `jelly try`: a verb call, or an answer or a Send
+/// of the person's, which go by the names `answer` and `send`.
 #[derive(Serialize)]
 pub(super) struct TrialCall {
     pub(super) verb: String,
@@ -1327,6 +1328,29 @@ pub(super) async fn trial_call(State(app): State<Shared>, Path(token): Path<Stri
     trial.version += 1;
     Ok(Json(json!({"seq": 0, "at_ms": now_ms(), "jelly": trial.name, "kind": "do", "by": by, "verb": r.verb, "args": r.args,
         "changed": changed, "version": trial.version, "state": trial.state})))
+}
+
+/// The page answered a question under `jelly try`: checked like a real answer, and
+/// the question stays open.
+pub(super) async fn trial_answer(State(app): State<Shared>, Path(token): Path<String>, Json(r): Json<Value>) -> Result<Json<Value>, ApiError> {
+    let name = app.trials.lock().expect("trials lock").get(&token).ok_or_else(trial_over)?.name.clone();
+    let (id, option, text) = (r["id"].as_str().unwrap_or_default(), r["option"].as_str(), r["text"].as_str().unwrap_or_default());
+    let by = r["by"].as_str().filter(|b| crate::store::is_person(b)).unwrap_or("person");
+    let asks = app.store.lock().expect("store lock").get(&name)?.asks.clone();
+    let mut ask = asks.into_iter().find(|a| a.id == id).ok_or_else(|| Error::Invalid(format!("{name} has no ask {id}")))?;
+    ask.answer(option, text, by)?;
+    let mut trials = app.trials.lock().expect("trials lock");
+    let trial = trials.get_mut(&token).ok_or_else(trial_over)?;
+    let said: Vec<String> = option.map(String::from).into_iter().chain((!text.trim().is_empty()).then(|| format!("{:?}", text.trim()))).collect();
+    trial.calls.push(TrialCall { line: format!("answer   {id} {:?} → {}", ask.title, if said.is_empty() { "seen".into() } else { said.join(" · ") }), verb: "answer".into(), args: r.clone(), changed: Vec::new(), refused: None });
+    Ok(Json(json!(ask.answer)))
+}
+
+pub(super) async fn trial_send(State(app): State<Shared>, Path(token): Path<String>) -> Result<Json<Value>, ApiError> {
+    let mut trials = app.trials.lock().expect("trials lock");
+    let trial = trials.get_mut(&token).ok_or_else(trial_over)?;
+    trial.calls.push(TrialCall { line: "send     the turn goes back to the agent".into(), verb: "send".into(), args: Value::Null, changed: Vec::new(), refused: None });
+    Ok(Json(json!({})))
 }
 
 pub(super) fn clip(s: &str, n: usize) -> String {

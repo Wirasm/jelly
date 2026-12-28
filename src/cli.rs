@@ -59,7 +59,7 @@ pub enum Cmd {
         #[arg(long)]
         all: bool,
     },
-    /// Make a jelly from a view and verbs. Use - to read a file from stdin.
+    /// Make a jelly from a view, and verbs when it has any. Use - to read a file from stdin.
     Make {
         name: String,
         /// Start from a folder with view.html, verbs.js, state.json and assets/,
@@ -74,7 +74,8 @@ pub enum Cmd {
         recipe: Option<String>,
         #[arg(long, required_unless_present_any = ["from", "recipe"])]
         view: Option<PathBuf>,
-        #[arg(long, required_unless_present_any = ["from", "recipe"])]
+        /// Not needed for a page that only shows.
+        #[arg(long)]
         verbs: Option<PathBuf>,
         /// Starting state as a JSON file.
         #[arg(long)]
