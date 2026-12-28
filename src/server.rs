@@ -2,7 +2,7 @@
 //! views. The jelly page people look at is itself an internal jelly named `page`.
 
 use crate::op::{Change, Op};
-use crate::store::{named, viewer, Error, Event, EventKind, InboxBatch, InboxCommit, InboxRequest, Past, Store, PAGE};
+use crate::store::{named, tame, viewer, Error, Event, EventKind, InboxBatch, InboxCommit, InboxRequest, Past, Store, PAGE};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::body::Bytes;

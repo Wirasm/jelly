@@ -119,8 +119,8 @@ While you rebuild a jelly the person is looking at, say so: `jelly working plan
 ## A running app
 
 `jelly wrap app http://localhost:5173` serves the person's own app at an address of
-its own, with jelly on it. Run it again to point it at another address; `jelly rm
-app` ends it. It comes back with the daemon.
+its own, with jelly on it. Run it again to point it at another app on this machine,
+which gets another address; `jelly rm app` ends it. It comes back with the daemon.
 
 - A change by hand shows on their page but is not in the app until you make it in
   the source. When `look` says its part is gone or says something else, and that is

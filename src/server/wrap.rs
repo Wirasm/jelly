@@ -27,8 +27,11 @@ pub(super) const PASSED_ON: &str = "x-jelly-wrap";
 /// would be lost at the first redirect.
 pub(super) const RENDER: &str = "x-jelly-render";
 pub(super) const NO_SHARE: &str = "the relay cannot reach it, so it cannot be shared";
-/// What one request to `/__jelly` may hold, as on a share link.
-const SAID: usize = 64 * 1024;
+/// What one request to `/__jelly` may hold.
+const SAID: usize = 16 * 1024;
+/// How many bytes of comments one wrap holds. Each new one writes them all again,
+/// so an app that comments without end would slow the daemon for every jelly.
+const HELD: usize = 2 << 20;
 
 /// One wrap's port. Which jelly and which app it serves is read from the store
 /// for each request, so pointing it elsewhere, moving it and removing it need
@@ -89,9 +92,9 @@ async fn open(app: &Shared, port: u16) -> Result<(), String> {
     Ok(())
 }
 
-/// The ports ever given to a wrap, by port, with the name each was given to. An
-/// app can leave a service worker and storage behind on an origin, which would
-/// then run on the next app there. So a port stays with its first name.
+/// The ports ever given to a wrap, by port, with the jelly and the app each was
+/// given to. An app can leave a service worker and storage behind on an origin,
+/// which would then run on the next app there. So a port stays with its first two.
 fn given(home: &std::path::Path) -> std::collections::BTreeMap<u16, String> {
     std::fs::read(home.join("wrap-ports.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
@@ -100,13 +103,19 @@ fn given(home: &std::path::Path) -> std::collections::BTreeMap<u16, String> {
 async fn new_port(app: &Shared, name: &str, url: &url::Url) -> Result<u16, ApiError> {
     let home = app.store.lock().expect("store lock").home().to_path_buf();
     let mut ports = given(&home);
+    let whose = format!("{name} {}", url.origin().ascii_serialization());
     let theirs = url.port_or_known_default().unwrap_or(80);
     let first = if theirs < 50_000 { theirs + 10_000 } else { theirs - 10_000 };
     for port in (first..=u16::MAX).take(1000) {
-        if ports.get(&port).is_some_and(|had| had != name) || app.wraps.lock().expect("wraps lock").contains_key(&port) { continue; }
+        // Its own port, which a `jelly rm` a moment ago may still be closing.
+        for _ in 0..50 {
+            if ports.get(&port) != Some(&whose) || !app.wraps.lock().expect("wraps lock").contains_key(&port) { break; }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        if ports.get(&port).is_some_and(|had| *had != whose) || app.wraps.lock().expect("wraps lock").contains_key(&port) { continue; }
         // The store does not have the wrap yet, so this only tries the port.
         if tokio::net::TcpListener::bind(("127.0.0.1", port)).await.is_err() || tokio::net::TcpListener::bind(("::1", port)).await.is_err_and(|e| e.kind() == std::io::ErrorKind::AddrInUse) { continue; }
-        ports.insert(port, name.into());
+        ports.insert(port, whose);
         crate::store::write_atomic(&home.join("wrap-ports.json"), &serde_json::to_vec(&ports).expect("ports serialize"))
             .map_err(|e| ApiError::Internal(format!("could not save the wrap's port: {e}")))?;
         return Ok(port);
@@ -123,20 +132,27 @@ pub(super) struct WrapReq {
 /// `jelly wrap`: makes the jelly the running app at `url`, or points it at another one.
 pub(super) async fn wrap(State(app): State<Shared>, Path(name): Path<String>, Json(r): Json<WrapReq>) -> Result<Json<Value>, ApiError> {
     let by = by(r.by)?;
-    let (origin, _) = crate::trust::origin(&r.url)?;
+    let (origin, local) = crate::trust::origin(&r.url)?;
     let url = url::Url::parse(&origin).map_err(|e| Error::Invalid(format!("{origin}: {e}")))?;
+    // A wrap is at `localhost`, where the browser sends the logins of every app
+    // on this machine. None of them may leave it.
+    if !local {
+        return Err(Error::Invalid(format!("{origin} is not on this machine; jelly wraps an app at localhost or 127.0.0.1")).into());
+    }
     if url.scheme() != "http" {
         return Err(Error::Invalid(format!("{origin}: jelly wraps an app over http, as dev servers run")).into());
     }
     let port = url.port_or_known_default().unwrap_or(80);
     let own = PORT.get() == Some(&port) || app.wraps.lock().expect("wraps lock").contains_key(&port);
-    if own && local_authority(url.authority()) {
+    if own {
         return Err(Error::Invalid(format!("{origin} is jelly itself; give the address of the app")).into());
     }
     let had = app.store.lock().expect("store lock").get(&name).ok().and_then(|j| j.wrap.clone());
     let answer = title(&origin).await;
     // The port it has, unless something else took that one while jelly was away.
     let kept = match &had {
+        // Another app gets an address of its own (`given`).
+        Some(w) if w.url != origin => None,
         Some(w) if app.wraps.lock().expect("wraps lock").get(&w.port).is_some_and(Result::is_ok) => Some(w.port),
         Some(w) => open(&app, w.port).await.ok().map(|()| w.port),
         None => None,
@@ -170,7 +186,7 @@ pub(super) async fn title(origin: &str) -> Result<String, String> {
             page.extend_from_slice(&part);
             let text = String::from_utf8_lossy(&page);
             if let Some((title, _)) = text.split_once("<title").and_then(|(_, t)| t.split_once('>')).and_then(|(_, t)| t.split_once("</title>")) {
-                return Ok(clip(&title.split_whitespace().collect::<Vec<_>>().join(" "), 80));
+                return Ok(clip(&tame(&title.split_whitespace().collect::<Vec<_>>().join(" ")), 80));
             }
             if page.len() > 1 << 20 { break; }
         }
@@ -209,7 +225,8 @@ async fn guard(State(at): State<At>, mut req: axum::extract::Request, next: axum
     req.extensions_mut().insert(Own(own));
     let mut resp = next.run(req).await;
     if jellys {
-        for (name, value) in [(header::CACHE_CONTROL, "no-store"), (header::X_CONTENT_TYPE_OPTIONS, "nosniff"), (HeaderName::from_static("cross-origin-resource-policy"), "same-origin")] {
+        // `/blank` in a frame would otherwise be a page of the app's without its policy.
+        for (name, value) in [(header::CONTENT_SECURITY_POLICY, "default-src 'none'; frame-ancestors 'none'"), (header::CACHE_CONTROL, "no-store"), (header::X_CONTENT_TYPE_OPTIONS, "nosniff"), (HeaderName::from_static("cross-origin-resource-policy"), "same-origin")] {
             resp.headers_mut().insert(name, HeaderValue::from_static(value));
         }
     }
@@ -284,10 +301,18 @@ fn inside() -> Router<At> {
 /// Makes a change on this wrap's jelly, as a person or not at all.
 async fn said(at: &At, by: Option<String>, op: Op) -> Result<Json<Event>, ApiError> {
     let by = self::by(by)?;
-    if !crate::store::is_person(&by) || by.len() > 200 || by.chars().any(char::is_control) {
-        return Err(Error::Invalid(format!("{by:?} is not a person: only people act on a wrapped app's page")).into());
+    // No name either: the app could give any, such as the agent's.
+    if by != "person" {
+        return Err(Error::Invalid(format!("{by:?}: only `person` acts on a wrapped app's page")).into());
     }
-    let Json(mut ev) = apply(&at.app, &at.name()?, Change { by, op }).await?;
+    let name = at.name()?;
+    if matches!(op, Op::Comment { .. } | Op::Reply { .. }) {
+        let store = at.app.store.lock().expect("store lock");
+        if serde_json::to_vec(&store.get(&name)?.comments).map_or(0, |c| c.len()) >= HELD {
+            return Err(Error::Invalid(format!("{name} holds as many comments as a wrap can; `jelly rm {name}` and wrap the app again")).into());
+        }
+    }
+    let Json(mut ev) = apply(&at.app, &name, Change { by, op }).await?;
     ev.state = None;
     Ok(Json(ev))
 }
@@ -362,15 +387,17 @@ async fn pass(State(at): State<At>, axum::Extension(Own(own)): axum::Extension<O
     let (mut parts, body) = answer.into_parts();
     from_app(&mut parts.headers, &wrap.url, &own);
     let html = parts.headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|t| t.trim_start().to_ascii_lowercase().starts_with("text/html"));
+    // jelly's script is ASCII, and a range of a page has no room for it.
+    let other = parts.status == StatusCode::PARTIAL_CONTENT || parts.headers.get(header::CONTENT_TYPE).is_some_and(|v| String::from_utf8_lossy(v.as_bytes()).to_ascii_lowercase().contains("utf-16"));
     let encoded = parts.headers.get(header::CONTENT_ENCODING).is_some_and(|v| v != "identity");
-    let boot = (page && html && !encoded).then(|| boot(&at, &name, render.as_ref())).flatten();
+    let boot = (page && html && !encoded && !other).then(|| boot(&at, &name, render.as_ref())).flatten();
     let Some(boot) = boot else { return Response::from_parts(parts, Body::new(body)) };
     let nonce = random_token().unwrap_or_default();
-    let policies: Vec<_> = parts.headers.get_all(header::CONTENT_SECURITY_POLICY).iter().filter_map(|v| v.to_str().ok().map(String::from)).collect();
+    let policies: Vec<_> = parts.headers.get_all(header::CONTENT_SECURITY_POLICY).iter().map(|v| String::from_utf8_lossy(v.as_bytes()).into_owned()).collect();
     parts.headers.remove(header::CONTENT_SECURITY_POLICY);
     // One header may hold several policies, and each has to let jelly in.
     for policy in policies.iter().flat_map(|p| p.split(',')) {
-        if let Ok(v) = let_in(policy, &nonce, &own).parse() { parts.headers.append(header::CONTENT_SECURITY_POLICY, v); }
+        if let Ok(v) = HeaderValue::from_bytes(let_in(policy, &nonce, &own).as_bytes()) { parts.headers.append(header::CONTENT_SECURITY_POLICY, v); }
     }
     parts.headers.remove(header::CONTENT_LENGTH);
     // Nothing in it can end the script, and it reads the same in any encoding the page has.
@@ -400,8 +427,15 @@ fn has(headers: &HeaderMap, name: &str, value: &str) -> bool {
     headers.get(name).and_then(|v| v.to_str().ok()).is_some_and(|v| v.to_ascii_lowercase().contains(value))
 }
 
-fn to_app(mut headers: HeaderMap, uri: &Uri, app: &str, own: &str) -> HeaderMap {
+/// Takes out what is about one connection: `HOPS`, and what `Connection` names.
+fn unhop(headers: &mut HeaderMap) {
+    let named: Vec<HeaderName> = headers.get_all(header::CONNECTION).iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(',')).filter_map(|n| n.trim().parse().ok()).collect();
+    for name in named { headers.remove(name); }
     for hop in HOPS { headers.remove(hop); }
+}
+
+fn to_app(mut headers: HeaderMap, uri: &Uri, app: &str, own: &str) -> HeaderMap {
+    unhop(&mut headers);
     // Not compressed, so a page can be given jelly on its way through.
     headers.remove(header::ACCEPT_ENCODING);
     if let Some(host) = uri.authority().and_then(|a| a.as_str().parse().ok()) { headers.insert(header::HOST, host); }
@@ -415,12 +449,12 @@ fn to_app(mut headers: HeaderMap, uri: &Uri, app: &str, own: &str) -> HeaderMap 
 }
 
 fn from_app(headers: &mut HeaderMap, app: &str, own: &str) {
-    for hop in HOPS { headers.remove(hop); }
+    unhop(headers);
     if let Some(v) = headers.get(header::LOCATION).and_then(|v| moved(v.to_str().ok()?, app, own)) { headers.insert(header::LOCATION, v); }
     let cookies: Vec<_> = headers.get_all(header::SET_COOKIE).iter().filter_map(|v| {
         // A cookie for the app's own domain would be refused here; without one it is this host's.
-        let kept: Vec<&str> = v.to_str().ok()?.split(';').filter(|part| !part.trim().to_ascii_lowercase().starts_with("domain=")).collect();
-        kept.join(";").parse::<HeaderValue>().ok()
+        let kept: Vec<&[u8]> = v.as_bytes().split(|b| *b == b';').filter(|part| !part.trim_ascii().to_ascii_lowercase().starts_with(b"domain=")).collect();
+        HeaderValue::from_bytes(&kept.join(&b';')).ok()
     }).collect();
     if !cookies.is_empty() {
         headers.remove(header::SET_COOKIE);
@@ -488,6 +522,8 @@ fn with_jelly(body: Body, inject: String) -> Body {
         })],
         // An app's page goes through whatever is odd about it.
         strict: false,
+        // A tag without end is a broken page, which stops here.
+        memory_settings: lol_html::MemorySettings { max_allowed_memory_usage: 16 << 20, ..Default::default() },
         ..send::Settings::new_send()
     }, move |part: &[u8]| sink.lock().expect("out lock").extend_from_slice(part));
     let stream = futures_util::stream::unfold((body.into_data_stream(), Some(rewriter)), move |(mut parts, mut rewriter)| {

@@ -62,6 +62,9 @@ thing: no aliases for commands, flags or runtime fields.
   there, and never add a route there that reads or changes anything else. Only
   the daemon's own router can wrap. `tests/wrap.rs` asks for every daemon route on
   a wrap, so a new one is covered.
+- What a page or a link holder wrote reaches the agent's terminal only through
+  `store::tame`: it cannot start a line or send a terminal code. Print any new
+  line that holds such text through it.
 - On a wrap, jelly never adds, moves or removes a node of the app's, never puts a
   class or an attribute but `style` on one, and never reloads the page: a
   framework that finds an element elsewhere throws or hangs. What cannot be

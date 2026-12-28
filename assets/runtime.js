@@ -205,7 +205,7 @@
   // what. The name is per browser (every jelly shares this origin) and read on
   // each write, so renaming on the jelly page applies to open jellies at once.
   const viewer = () => { if (share) return share.who; try { return localStorage.getItem("jelly.viewer") || ""; } catch { return ""; } };
-  const me = () => (share ? share.by : viewer() ? `person:${viewer()}` : "person");
+  const me = () => (share ? share.by : viewer() && !boot.wrap ? `person:${viewer()}` : "person");
   const isPerson = (by) => by === "person" || String(by).startsWith("person:");
   const who = (by) => (by === me() ? "you" : isPerson(by) ? by.slice(7) || "someone" : by);
 
@@ -638,6 +638,7 @@
   }
   const commentPins = pinSet(), askPins = pinSet();
   function drawMarkers() {
+    if (!document.body) return; // still arriving; all is drawn once it is here
     if (layer) scheme(layer);
     if (app) { app.raise(); app.outline(app.outlined()); }
     hands.play();

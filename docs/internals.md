@@ -267,7 +267,8 @@ browser would hold back the app's cookies.
 
 **The port.** `wrap-ports.json` in the home names every port ever given to a
 wrap. An app can leave a service worker and storage on an origin, so a port
-stays with the first name that had it. The port is opened again when the daemon
+stays with the jelly and the app it was first given to, and a jelly pointed at
+another app gets another address. The port is opened again when the daemon
 starts, and closed when no jelly has it any more. Which jelly and which app a
 port serves is read from the store for each request.
 

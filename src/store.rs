@@ -174,12 +174,45 @@ impl Ask {
     }
 }
 
+/// A line for the agent's terminal, whatever is in it. Comments, page text and
+/// errors come from pages and from people on shared links, and none of it may
+/// read as a line jelly printed: its own lines are set in, codes that drive a
+/// terminal show as a replacement character, and characters nobody sees are dropped.
+pub fn tame(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\r' if chars.peek() == Some(&'\n') => {}
+            '\n' | '\r' | '\u{85}' | '\u{2028}' | '\u{2029}' => out.push('\n'),
+            '\t' => out.push(' '),
+            c if c.is_control() => out.push('\u{fffd}'),
+            // Joiners stay: emoji and several scripts need them.
+            '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}'
+                | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}' => {}
+            c => out.push(c),
+        }
+    }
+    let mut lines = out.split('\n');
+    let mut all = lines.next().unwrap_or_default().to_string();
+    for l in lines {
+        all += if l.starts_with("    ") { "\n" } else { "\n    " };
+        all += l;
+    }
+    all
+}
+
+/// A selector, quote or source, which a page can make as long as it likes.
+fn short(s: &str) -> String {
+    if s.chars().count() > 300 { s.chars().take(300).chain(['…']).collect() } else { s.into() }
+}
+
 /// Where a comment points, in words: its element's selector, or "the whole
 /// jelly" for one with no selector, which the person asks from the jelly
 /// page's header about the jelly as a whole. On a wrap, after the route.
 pub fn comment_place(anchor: &Value) -> String {
-    let part = anchor["selector"].as_str().unwrap_or("the whole jelly");
-    anchor["path"].as_str().map_or(part.to_string(), |path| format!("{path} {part}"))
+    let part = short(anchor["selector"].as_str().unwrap_or("the whole jelly"));
+    anchor["path"].as_str().map_or(part.clone(), |path| format!("{path} {part}"))
 }
 
 /// What else a comment's anchor says, for agents: the other parts the person
@@ -187,8 +220,8 @@ pub fn comment_place(anchor: &Value) -> String {
 /// change they made by hand, and the walkthrough step they stopped at. On a
 /// wrap, also where in the app's source a part comes from.
 pub fn comment_detail(anchor: &Value) -> String {
-    let text = |v: &Value| v.as_str().unwrap_or("").to_string();
-    let source = |v: &Value| v["source"].as_str().map(|s| format!(" · source {s}")).unwrap_or_default();
+    let text = |v: &Value| short(v.as_str().unwrap_or(""));
+    let source = |v: &Value| v["source"].as_str().map(|s| format!(" · source {}", short(s))).unwrap_or_default();
     let mut out = source(anchor);
     for (i, p) in anchor["points"].as_array().into_iter().flatten().enumerate() {
         out += &format!(" · [{}] is {} {:?}{}", i + 2, text(&p["selector"]), text(&p["quote"]), source(p));
@@ -636,7 +669,7 @@ impl Event {
                 let seen = if pick.is_empty() && text.is_empty() { " → seen" } else { "" };
                 format!("answered {} {:?}{pick}{seen}{text}", s(&a["id"]), s(&a["title"]))
             }
-            EventKind::Comment if a["anchor"]["selector"].is_string() => format!("commented {} on {} {:?}: {}{}", s(&a["id"]), comment_place(&a["anchor"]), s(&a["anchor"]["quote"]), clip(s(&a["text"])), comment_detail(&a["anchor"])),
+            EventKind::Comment if a["anchor"]["selector"].is_string() => format!("commented {} on {} {:?}: {}{}", s(&a["id"]), comment_place(&a["anchor"]), short(&s(&a["anchor"]["quote"])), clip(s(&a["text"])), comment_detail(&a["anchor"])),
             EventKind::Comment => format!("commented on the whole jelly, not one part: {}", clip(s(&a["text"]))),
             EventKind::Reply if a["edited"] == Value::Bool(true) => format!("changed their reply on comment {}: {}", s(&a["id"]), clip(s(&a["text"]))),
             EventKind::Unreply => format!("took back their reply on comment {}: {}", s(&a["id"]), clip(s(&a["text"]))),
@@ -857,7 +890,11 @@ impl Store {
         let previous_entry = self.jellies.get(name).cloned();
         match self.jellies.get_mut(name) {
             Some(e) if e.jelly.wrap.is_none() => return Err(Error::Invalid(format!("{name} is a jelly with a view of its own; give the wrap another name"))),
-            Some(e) => e.jelly.wrap = Some(wrap),
+            Some(e) => {
+                // Renders are logged in to the app that was here, not to the next one.
+                if e.jelly.wrap.as_ref().is_some_and(|w| w.url != wrap.url) { let _ = fs::remove_file(login_path(&self.dir, name)); }
+                e.jelly.wrap = Some(wrap);
+            }
             None => {
                 let jelly = Jelly { wrap: Some(wrap), ..Jelly::new(name, about, by) };
                 self.jellies.insert(name.into(), Entry { jelly, steps: Vec::new(), history_from: 1 });
@@ -1868,6 +1905,8 @@ fn restore(current: &Value, hunks: &[Hunk]) -> Result<Value, String> {
 
 /// Rewrites the log as its newest `keep` bytes of whole lines (at least the
 /// newest line), preceded by up to `carry` bytes of the person's older events.
+/// One jelly gets at most an eighth of those: a page that comments without end
+/// must not push out what the person said elsewhere.
 /// Lines are copied as they are, so `seq` still ascends through the file.
 fn trim_log(path: &Path, keep: usize, carry: usize) -> std::io::Result<()> {
     let text = fs::read(path)?;
@@ -1882,10 +1921,17 @@ fn trim_log(path: &Path, keep: usize, carry: usize) -> std::io::Result<()> {
     let needle = format!("\"by\":\"{PERSON}");
     let mut carried = Vec::new();
     let mut room = carry;
+    let mut by_jelly = std::collections::HashMap::<String, usize>::new();
     for line in text[..split].split(|&b| b == b'\n').rev() {
-        let theirs = line.windows(needle.len()).any(|w| w == needle.as_bytes())
-            && serde_json::from_slice::<Event>(line).is_ok_and(|e| is_person(&e.by));
-        if theirs {
+        if !line.windows(needle.len()).any(|w| w == needle.as_bytes()) {
+            continue;
+        }
+        if let Some(e) = serde_json::from_slice::<Event>(line).ok().filter(|e| is_person(&e.by)) {
+            let had = by_jelly.entry(e.jelly).or_default();
+            *had += line.len() + 1;
+            if *had > carry / 8 {
+                continue;
+            }
             if line.len() + 1 > room {
                 break;
             }
@@ -3292,6 +3338,27 @@ mod tests {
         s.set_state("j", "", Some(json!({})), "agent").unwrap();
         s.undo("j", "person").unwrap();
         assert_eq!(s.get("j").unwrap().state, big(28), "the newest step stays, however big");
+    }
+
+    /// The app of a wrap can comment without end. What the person said on
+    /// another jelly is still there to hear once the log is trimmed.
+    #[test]
+    fn a_jelly_that_says_much_does_not_push_out_what_was_said_on_others() {
+        let (_dir, mut s) = store();
+        for name in ["quiet", "loud"] { s.make(name, "".into(), VERBS.into(), json!({}), "agent", false, "", "").unwrap(); }
+        s.comment("quiet", json!({}), "do not deploy", "person").unwrap();
+        for _ in 0..100 { s.comment("loud", json!({}), &"x".repeat(1000), "person").unwrap(); }
+        s.trim_events(1_000, 16_000).unwrap();
+        let log = logged(&s);
+        assert!(log.iter().any(|l| l.contains("do not deploy")), "{log:?}");
+        assert!(log.iter().filter(|l| l.contains("xxx")).count() < 10);
+    }
+
+    #[test]
+    fn a_line_for_the_agent_holds_no_line_or_terminal_code_of_its_own() {
+        assert_eq!(tame("a\r\nb\rc\u{2028}d\n    e"), "a\n    b\n    c\n    d\n    e");
+        assert_eq!(tame("x\u{1b}[31m\u{202e}\u{e0041}y\tz"), "x\u{fffd}[31my z");
+        assert_eq!(tame("👩\u{200d}💻 é"), "👩\u{200d}💻 é");
     }
 
     fn logged(s: &Store) -> Vec<String> {

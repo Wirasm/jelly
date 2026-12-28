@@ -169,7 +169,7 @@ pub enum Cmd {
     ///
     /// jelly serves the app at an address of its own, printed here, on every
     /// route, logged in as the person is. Hot reload works through it. Run it
-    /// again to point NAME at another address, `jelly rm NAME` to end it. It is
+    /// again to point NAME at another app, which gets a new address; `jelly rm NAME` ends it. It is
     /// there again after a restart, at the same address.
     ///
     /// The app is not a view: you change its source, not `jelly shape`. What the
