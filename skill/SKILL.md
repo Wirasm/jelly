@@ -259,6 +259,30 @@ against the version you started from marks problems you made as `new:`.
 While you rebuild a jelly the person is looking at, say so: `jelly working plan
 "rebuilding the header"`, then `jelly working plan --done`.
 
+## Film it, as proof
+
+`try` tells you it works. A film lets the person see it: a real mouse and
+keyboard, recorded, ending in checks that decide.
+
+```bash
+jelly film plan --type "#title=Tea" --click "#add" --reload --shows "#items=Tea" --out /tmp/films --name add-tea
+jelly film http://localhost:3000/cart --width 390 --click ".add" --shows "#total=12 kr" --hides ".error" --out /tmp/films   # your product, on a phone, with a finger
+```
+
+- Steps run in the order given: `--click`, `--type` and `--press` as in `try`,
+  `--write TEXT` (at the caret, keeping what is there), `--drag "#card=#done"`,
+  `--wait SECONDS`, `--reload`. `#card@30,14` presses that spot of the part.
+- Checks, at least one: `--shows` and `--hides`, each `SELECTOR` or
+  `SELECTOR=TEXT`; `body=TEXT` is the whole page. CSS says order:
+  `--shows "#b + #a"`.
+- Exit 0 passed, 3 filmed and failed (the reason is on the first line), 1 no film.
+  `--json` prints `ok`, `why` and `film`, a `proof` for the `review` recipe.
+- A jelly is filmed on a copy: saving and a reload work in it, and the person's
+  jelly stays as it is. At an address the clicks are real, and what they save stays: put
+  the data back before you film the same steps again.
+- Film the version before with the same steps. If it passes there too, the
+  check is too weak: sharpen it. And watch the film before you show it.
+
 ## Ask the person
 
 One question, pinned to the part of a jelly it is about:

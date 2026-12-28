@@ -447,6 +447,73 @@ pub enum Cmd {
         #[arg(long, default_value_t = 1280)]
         width: u32,
     },
+    /// Film a page being used, as proof that it works: do the steps in order with
+    /// a real mouse and keyboard, record it, and end in checks that decide. It
+    /// writes DIR/NAME.webm, which any current browser plays.
+    ///
+    /// `jelly film plan --click "#add" --type "#title=Tea" --press "#title=Enter"
+    /// --reload --shows "#items=Tea" --out /tmp/films`
+    ///
+    /// PAGE is a jelly, or the address of any page, such as your product on
+    /// localhost. A jelly is filmed on a copy made for the film, where saving
+    /// works, a reload included; the person's jelly never changes. At an address
+    /// everything is real: what the steps save there stays saved.
+    ///
+    /// Exit 0: every step was done and every check holds. Exit 3: filmed, and it
+    /// failed; the first line says at which step or check, and the film shows it.
+    /// Exit 1: no film. --json prints {ok, why, film, path, seconds, dialogs,
+    /// errors}, which is a `proof` for the review recipe as it is.
+    ///
+    /// A step waits up to 5 s for its part to be there, in the window and under
+    /// nothing else. `SELECTOR@X,Y` presses that many pixels from the part's top
+    /// left corner instead of in its middle. A film lasts at most 60 s.
+    Film {
+        /// A jelly's name, or an http or https address.
+        #[arg(value_name = "PAGE")]
+        page: String,
+        /// Click a part: `--click "#add"`. Repeatable, like every step.
+        #[arg(long, value_name = "SELECTOR")]
+        click: Vec<String>,
+        /// Click a field and replace what it holds: `--type "#title=Buy milk"`.
+        #[arg(long = "type", value_name = "SELECTOR=TEXT")]
+        type_: Vec<String>,
+        /// Type at the caret, wherever the last step left it, and keep what is there.
+        #[arg(long, value_name = "TEXT", allow_hyphen_values = true)]
+        write: Vec<String>,
+        /// Press a key in a part: `--press "#title=Enter"`; `body=Escape` presses it
+        /// wherever the focus is.
+        #[arg(long, value_name = "SELECTOR=KEY")]
+        press: Vec<String>,
+        /// Drag one part to another: `--drag "#card@30,14=#done"`.
+        #[arg(long, value_name = "SELECTOR=SELECTOR")]
+        drag: Vec<String>,
+        /// Wait this many seconds: `--wait 0.5`.
+        #[arg(long, value_name = "SECONDS")]
+        wait: Vec<String>,
+        /// Load the page again, to show that something was saved.
+        #[arg(long, num_args = 0, default_missing_value = "", action = clap::ArgAction::Append)]
+        reload: Vec<String>,
+        /// Check that a part is visible at the end, or that it says something:
+        /// `--shows "#cart=3 teas"`, `--shows "body=Saved"`. Upper and lower case count
+        /// as the same. Repeatable; all checks must hold at once.
+        #[arg(long, value_name = "SELECTOR[=TEXT]")]
+        shows: Vec<String>,
+        /// Check that no such part is visible at the end, or that none says it.
+        #[arg(long, value_name = "SELECTOR[=TEXT]")]
+        hides: Vec<String>,
+        /// The folder to write into; it is made if missing.
+        #[arg(long, value_name = "DIR")]
+        out: PathBuf,
+        /// The film's name. Defaults to one made from PAGE.
+        #[arg(long)]
+        name: Option<String>,
+        /// The window's width. 500 or less is a phone, used with a finger.
+        #[arg(long, default_value_t = 1280)]
+        width: u32,
+        /// The steps in the order given, filled in from the flags above by `main`.
+        #[arg(skip)]
+        steps: Vec<crate::server::film::Step>,
+    },
     /// Add files (images, video, models, data) next to a jelly. A view refers
     /// to them as `assets/<file>`. They stay out of state and undo.
     Asset {

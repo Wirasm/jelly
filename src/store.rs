@@ -734,6 +734,14 @@ impl Store {
         Ok(store)
     }
 
+    /// A new home in `dir` that starts with these jellies as they are, for the
+    /// copy `jelly film` uses and throws away. The home is empty until something changes.
+    pub fn copied(dir: &Path, jellies: Vec<Jelly>) -> std::io::Result<Store> {
+        let mut store = Store::open(dir)?;
+        store.jellies = jellies.into_iter().map(|jelly| (jelly.name.clone(), Entry { history_from: jelly.version, jelly, steps: Vec::new() })).collect();
+        Ok(store)
+    }
+
     pub fn list(&self) -> impl Iterator<Item = &Jelly> {
         self.jellies.values().map(|e| &e.jelly)
     }

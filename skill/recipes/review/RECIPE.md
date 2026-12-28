@@ -22,7 +22,7 @@ one. What a review must do, in any form:
 
 ```bash
 jelly make review --recipe review --state state.json --about "Review: <the outcome>"
-jelly asset review first-drag.mp4 now-drag.mp4       # the films
+jelly asset review first-drag.webm now-drag.webm      # the films
 jelly look review && jelly try review --click "[data-film]" --click "[data-want]"
 ```
 
@@ -33,20 +33,28 @@ jelly look review && jelly try review --click "[data-film]" --click "[data-want]
 | `lead`, `sub` | The verdict in one sentence. Then what the work is for and how the proof was made. |
 | `stops[]` | The versions on the way, oldest first: `id`, `when` ("After 18 minutes"), `did` ("An agent attacked it"), `found` (what was wrong and what found it). |
 | `claims[]` | What should be true for the person: `id`, `say`, `how` (what is done, and what counts as passed), `wrong` (how this could still be wrong), `more[]` (what would convince them), and `proof`. |
-| `claims[].proof` | By stop id: `{"ok": false, "why": "the words left the card behind", "film": "v1-drag.mp4"}`. `film`, `image` or `output` (text). A stop you did not try it on has none, and says so. |
+| `claims[].proof` | By stop id: `{"ok": false, "why": "the words left the card behind", "film": "v1-drag.webm"}`. `film`, `image` or `output` (text). A stop you did not try it on has none, and says so. |
 | `unseen[]` | What nobody has seen work: `id`, `say`, `how`, `more[]`. They sit among the films as blank frames. |
 | `ask`, `options[]`, `recommend` | The decision: `id`, `label`, `note`. |
 | `code` | `{"label", "href"}`. |
 
 ## Filming
 
-Drive the real thing with a real mouse and record it: Playwright with
-`Page.startScreencast`, then `ffmpeg` to an mp4 (`-pix_fmt yuv420p -movflags
-+faststart`). Move the pointer at a person's speed and draw it, inside a closed
-shadow root so the page cannot notice it. End every film with a check. Build
-each earlier commit in a worktree and run the same script on it. For work with
-no screen, `output` is the film: the command and what it printed, before and
-after.
+`jelly film` uses the real thing with a real mouse, records it and ends in checks:
+
+```bash
+jelly film http://localhost:3000/board --drag "#card=#done" --reload --shows "#done=Card" --out films --name now-drag --json
+```
+
+What it prints is the `proof`: `ok`, `why` and `film`. Add the file with `jelly
+asset`. Exit 3 means it was filmed and failed, which is what you want of the
+version before: build that commit in a worktree, run it on another port and film
+the same steps there, on the same data as it was before any film. A film that passes on both proves nothing; make the check
+say what was broken. A change to a jelly needs no address: `jelly film NAME`
+films a copy. `jelly film --help` has the steps.
+
+For work with no screen, `output` is the film: the command and what it printed,
+before and after.
 
 Watch the films yourself. One made for this recipe showed a pin that ignored
 presses, which 27 passing checks had not.
@@ -54,7 +62,7 @@ presses, which 27 passing checks had not.
 ## What you hear
 
 - `doubt {"id", "want"}`: they are not convinced, and what would do it. Get that
-  proof, then `jelly do review prove '{"id":"drag","stop":"v5","proof":{"ok":true,"film":"phone-drag.mp4"},"note":"On a phone"}'`.
+  proof, then `jelly do review prove '{"id":"drag","stop":"v5","proof":{"ok":true,"film":"phone-drag.webm"},"note":"On a phone"}'`.
   `prove` also turns something `unseen` into a claim, and `ok: false` is an answer too.
 - `decide {"id"}`, which also presses Send. Do it, then `jelly do review done '{"note":"Merged as 3f2a1c."}'`.
 - A new version on the way: `jelly do review stop '{"id","when","did","found"}'`.

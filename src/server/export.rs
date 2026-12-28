@@ -117,7 +117,7 @@ mod share_tests {
         store.answer("test:share", "a2", None, "captured answer", PERSON).unwrap();
         store.unask("test:share", "a3", "agent").unwrap();
         let (events, _) = broadcast::channel(16);
-        (dir, Arc::new(App { store: Mutex::new(store), events, screens: Mutex::default(), trials: Mutex::default(), probes: Mutex::default(), shares: Mutex::default(), sharing: Default::default(), open: Mutex::default(), feeds: Mutex::default(), update: Mutex::default(), verbs: Mutex::default() }))
+        (dir, Arc::new(App { events, ..App::new(store) }))
     }
 
     async fn exported(app: Shared) -> String {
@@ -269,7 +269,7 @@ mod share_tests {
 
     #[tokio::test]
     async fn shared_file_renders_assets_and_reading_api() {
-        let browser = chrome().expect("Chrome/Chromium required; set JELLY_CHROME to the browser binary");
+        let browser = crate::server::browser::chrome().expect("Chrome/Chromium required; set JELLY_CHROME to the browser binary");
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let callback = format!("http://{}/result", listener.local_addr().unwrap());
         let (send, mut receive) = tokio::sync::mpsc::channel(1);
